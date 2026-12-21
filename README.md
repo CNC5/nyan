@@ -31,13 +31,16 @@ git clone https://github.com/NyanNyanovich/nyan
 cd nyan
 ```
 
-4. Provide Telegram API credentials to
+4. List the issues in
 > [configs/client_config.json](https://github.com/NyanNyanovich/nyan/blob/main/configs/client_config.json)
+> and set the Telegram bot token and channel ids in `.env` (see `.env.example`)
 
 6. Run everything.
 > [!NOTE]
-> `core` Dockerfile incorporates model preloading during build so you don't have to wait for models to load during runtime. \
-> If you'd like to disable this you can comment out the `RUN until python3 -m nyan.preloader ...` instruction.
+> `core` Dockerfile fetches all models during build with `python3 -m nyan.preloader`, so containers start without downloading anything. \
+> Model revisions are pinned in `configs/annotator_config.json`, and the image runs with `HF_HUB_OFFLINE=1`. \
+> To skip build-time fetching, remove the `RUN python3 -m nyan.preloader ...` and `ENV HF_HUB_OFFLINE=1` instructions. \
+> Outside Docker, run `python3 -m nyan.preloader` once to fetch the models.
 ```
 docker compose up -d
 ```
@@ -75,6 +78,10 @@ kubectl apply -f configs/
 kubectl apply -f nyan/
 ```
 ---
+> [!IMPORTANT]
+> Secrets are never stored in `configs/`. Copy `.env.example` to `.env` and fill it in: it is loaded automatically for local runs, passed to the `core` container by docker compose (`env_file`) and turned into the `nyan-env` Secret by kustomize.
+> The sender requires `TELEGRAM_BOT_TOKEN` (`TELEGRAM_BOT_TOKEN_<ISSUE>` overrides it for a single issue) and `TELEGRAM_CHANNEL_ID_<ISSUE>` for every issue; `TELEGRAM_DISCUSSION_ID_<ISSUE>` is optional.
+
 > [!TIP]
 > You can provide `OPENAI_API_KEY` environment variable in the `core` container to use LLM-related features for both deployment scenarios.
 > The key is optional for the crawler and sender: without it they run as usual and only skip the per-cluster "other details" diffs.

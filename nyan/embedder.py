@@ -20,11 +20,14 @@ class Embedder:
         pooling_method: str = "default",
         normalize: bool = True,
         text_prefix: str = "",
+        revision: str = "main",
     ) -> None:
         set_random_seed(56154)
         self.model_name = model_name
-        self.model = AutoModel.from_pretrained(model_name).to(device)  # type: ignore
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.model = AutoModel.from_pretrained(  # type: ignore
+            model_name, revision=revision
+        ).to(device)
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name, revision=revision)
         self.device = device
         self.batch_size = batch_size
         self.max_length = max_length

@@ -42,8 +42,8 @@ spec:
                   - key: channels.json
                     path: channels.json
             - name: cc
-              secret:
-                secretName: client-config
+              configMap:
+                name: client-config
                 items:
                   - key: client_config.json
                     path: client_config.json
@@ -94,6 +94,9 @@ spec:
     spec:
       containers:
         - name: core
+          envFrom:
+            - secretRef:
+                name: nyan-env
           volumeMounts:
             - name: c
               mountPath: /app/channels.json
@@ -127,8 +130,8 @@ spec:
               - key: channels.json
                 path: channels.json
         - name: cc
-          secret:
-            secretName: client-config
+          configMap:
+            name: client-config
             items:
               - key: client_config.json
                 path: client_config.json

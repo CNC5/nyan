@@ -3,12 +3,15 @@ from typing import Dict, Any, List
 from sklearn.metrics.pairwise import cosine_similarity  # type: ignore
 from PIL import Image
 
-from nyan.clip import ClipEmbedder
+from nyan.clip import ClipEmbedder, DEFAULT_CLIP_PATH
 
 
 class ImageProcessor:
     def __init__(self, config: Dict[str, Any]) -> None:
-        self.clip_embedder = ClipEmbedder()
+        self.clip_embedder = ClipEmbedder(
+            model_name=config.get("model_name", DEFAULT_CLIP_PATH),
+            revision=config.get("revision", "main"),
+        )
         self.rm_threshold = config["rm_threshold"]
 
         rm_images_urls: List[str] = config["rm_images"]

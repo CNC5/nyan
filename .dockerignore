@@ -1,0 +1,6 @@
+.env
+*.key
+.git
+.venv
+.idea
+.mypy_cache

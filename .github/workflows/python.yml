@@ -24,7 +24,7 @@ jobs:
         pip install -r requirements.txt
     - name: Download models
       run: |
-        bash download_models.sh
+        python -m nyan.preloader
     - name: Lint
       run: |
         flake8 nyan/ --count --ignore=C901,E741,W503,PIE786,E203 --show-source --statistics

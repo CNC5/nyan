@@ -10,6 +10,41 @@ from nyan.util import Serializable
 
 
 ISSUE_WARNING = "Warning: Missing issue '{issue_name}' in the client config."
+BOT_TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
+CHANNEL_ID_ENV = "TELEGRAM_CHANNEL_ID"
+DISCUSSION_ID_ENV = "TELEGRAM_DISCUSSION_ID"
+ENV_ONLY_KEYS = ("bot_token", "channel_id", "discussion_id")
+
+
+def issue_env_name(env: str, issue_name: str) -> str:
+    return "{}_{}".format(env, issue_name.upper())
+
+
+def get_bot_token(issue_name: str) -> str:
+    issue_env = issue_env_name(BOT_TOKEN_ENV, issue_name)
+    token = os.getenv(issue_env) or os.getenv(BOT_TOKEN_ENV)
+    if not token:
+        raise SystemExit(
+            "Bot token for issue '{}' is not set, provide {} or {}".format(
+                issue_name, issue_env, BOT_TOKEN_ENV
+            )
+        )
+    return token
+
+
+def get_chat_id(env: str, issue_name: str, required: bool) -> int:
+    issue_env = issue_env_name(env, issue_name)
+    value = os.getenv(issue_env)
+    if not value:
+        if required:
+            raise SystemExit(
+                "{} for issue '{}' is not set".format(issue_env, issue_name)
+            )
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        raise SystemExit("{} must be an integer chat id".format(issue_env))
 
 
 @dataclass
@@ -59,8 +94,22 @@ class TelegramClient:
         transport = HTTPTransport(retries=self.config.get("retries", 5))
         self.client = Client(timeout=timeout, limits=limits, transport=transport)
 
+        for config in self.config["issues"]:
+            stored = [key for key in ENV_ONLY_KEYS if key in config]
+            if stored:
+                raise SystemExit(
+                    "{} must not be stored in {}, use TELEGRAM_* env vars".format(
+                        ", ".join(stored), config_path
+                    )
+                )
         self.issues: Dict[str, IssueConfig] = {
-            config["name"]: IssueConfig(**config) for config in self.config["issues"]
+            config["name"]: IssueConfig(
+                **config,
+                channel_id=get_chat_id(CHANNEL_ID_ENV, config["name"], True),
+                discussion_id=get_chat_id(DISCUSSION_ID_ENV, config["name"], False),
+                bot_token=get_bot_token(config["name"]),
+            )
+            for config in self.config["issues"]
         }
         self.discussions: Dict[str, Dict[int, Any]] = {
             issue.name: dict() for _, issue in self.issues.items()

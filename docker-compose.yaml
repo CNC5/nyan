@@ -11,6 +11,7 @@ services:
     build:
       context: .
       dockerfile: core-Dockerfile:3.11
+    env_file: .env
     restart: on-failure
   crawler:
     build:

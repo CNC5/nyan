@@ -30,7 +30,10 @@ configMapGenerator:
 - name: renderer-config
   files:
   - ../../../configs/renderer_config.json
-secretGenerator:
 - name: client-config
   files:
   - ../../../configs/client_config.json
+secretGenerator:
+- name: nyan-env
+  envs:
+  - ../../../.env

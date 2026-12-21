@@ -25,10 +25,11 @@ class ClipEmbedder:
         text_batch_size: int = 32,
         device: str = DEVICE,
         enable_tqdm: bool = False,
+        revision: str = "main",
     ):
         self.model_name = model_name
-        self.model = CLIPModel.from_pretrained(model_name).to(device)
-        self.processor = CLIPProcessor.from_pretrained(model_name)
+        self.model = CLIPModel.from_pretrained(model_name, revision=revision).to(device)
+        self.processor = CLIPProcessor.from_pretrained(model_name, revision=revision)
         self.image_batch_size = image_batch_size
         self.text_batch_size = text_batch_size
         self.normalize = normalize

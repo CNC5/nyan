@@ -1,6 +1,7 @@
 {
     "embedder": {
         "model_name": "intfloat/multilingual-e5-base",
+        "revision": "d128750597153bb5987e10b1c3493a34e5a4502a",
         "pooling_method": "mean",
         "text_prefix": "query: "
     },
@@ -146,6 +147,8 @@
         ]
     },
     "image_processor": {
+        "model_name": "openai/clip-vit-base-patch32",
+        "revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
         "rm_images": [
             "https://iili.io/HYeukLg.md.jpg"
         ],
