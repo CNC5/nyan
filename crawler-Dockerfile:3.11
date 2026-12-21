@@ -15,10 +15,10 @@ ARG NYAN_UID=10001
 ARG NYAN_GID=10001
 RUN groupadd --gid $NYAN_GID nyan
 RUN useradd --uid $NYAN_UID --gid $NYAN_GID --no-log-init nyan
-RUN mkdir -p /home/nyan /app/log
+RUN mkdir -p /home/nyan
 RUN chown -R nyan:nyan /app /home/nyan
 USER $NYAN_UID:$NYAN_GID
 
-CMD ["sh", "-c", "scrapy crawl telegram \
+CMD ["sh", "-c", "exec scrapy crawl telegram \
      -a channels_file=channels.json \
-     -a hours=24 2>&1 | tee -a /app/log/crawler"]
+     -a hours=24"]

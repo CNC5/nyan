@@ -18,7 +18,7 @@ ARG NYAN_GID=10001
 # Security: create the user first so later layers need no chown -R
 RUN groupadd --gid $NYAN_GID nyan \
     && useradd --uid $NYAN_UID --gid $NYAN_GID --no-log-init nyan \
-    && mkdir -p /home/nyan /app/log /app/hf-cache /app/models /app/data \
+    && mkdir -p /home/nyan /app/hf-cache /app/models /app/data \
     && chown -R nyan:nyan /app /home/nyan
 
 COPY requirements.txt requirements.txt
@@ -38,11 +38,10 @@ COPY --chown=nyan:nyan scripts scripts
 
 # Default command
 CMD ["sh", "-c", "\
-    python3 -m nyan.send \
+    exec python3 -m nyan.send \
       --channels-info-path $CHANNELS_INFO_PATH \
       --client-config-path $CLIENT_CONFIG_PATH \
       --mongo-config-path $MONGO_CONFIG_PATH \
       --annotator-config-path $ANNOTATOR_CONFIG_PATH \
       --renderer-config-path $RENDERER_CONFIG_PATH \
-      --daemon-config-path $DAEMON_CONFIG_PATH \
-    2>&1 | tee -a /app/log/core"]
+      --daemon-config-path $DAEMON_CONFIG_PATH"]
