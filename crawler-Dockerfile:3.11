@@ -10,11 +10,14 @@ COPY crawler crawler
 COPY crowd crowd
 COPY configs configs
 
-# Security
-RUN useradd nyan
+# Security: pin uid/gid so they never collide with host or base-image defaults (1000)
+ARG NYAN_UID=10001
+ARG NYAN_GID=10001
+RUN groupadd --gid $NYAN_GID nyan
+RUN useradd --uid $NYAN_UID --gid $NYAN_GID --no-log-init nyan
 RUN mkdir -p /home/nyan /app/log
 RUN chown -R nyan:nyan /app /home/nyan
-USER nyan
+USER $NYAN_UID:$NYAN_GID
 
 CMD ["sh", "-c", "scrapy crawl telegram \
      -a channels_file=channels.json \

@@ -20,5 +20,6 @@ spec:
             - image: nyan/crawler:latest
               name: crawler
               securityContext:
-                runAsUser: 1000
+                runAsUser: 10001
+                runAsGroup: 10001
           restartPolicy: OnFailure

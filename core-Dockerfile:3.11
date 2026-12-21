@@ -11,14 +11,19 @@ ENV HF_HOME=/app/hf-cache
 FROM base AS runner
 WORKDIR /app
 
+# Security: pin uid/gid so they never collide with host or base-image defaults (1000)
+ARG NYAN_UID=10001
+ARG NYAN_GID=10001
+
 # Security: create the user first so later layers need no chown -R
-RUN useradd nyan \
+RUN groupadd --gid $NYAN_GID nyan \
+    && useradd --uid $NYAN_UID --gid $NYAN_GID --no-log-init nyan \
     && mkdir -p /home/nyan /app/log /app/hf-cache /app/models /app/data \
     && chown -R nyan:nyan /app /home/nyan
 
 COPY requirements.txt requirements.txt
 RUN pip install -r requirements.txt
-USER nyan
+USER $NYAN_UID:$NYAN_GID
 
 # Fetch models: this layer is only rebuilt when requirements or annotator config change
 COPY --chown=nyan:nyan nyan/__init__.py nyan/preloader.py nyan/

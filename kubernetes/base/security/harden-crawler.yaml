@@ -10,7 +10,8 @@ spec:
           containers:
           - name: crawler
             securityContext:
-              runAsUser: 1000
+              runAsUser: 10001
+              runAsGroup: 10001
               allowPrivilegeEscalation: false
               runAsNonRoot: true
               seccompProfile:
