@@ -8,7 +8,7 @@ from jinja2 import Template
 from nyan.clusters import Clusters
 from nyan.client import TelegramClient
 from nyan.util import get_current_ts, ts_to_dt
-from nyan.openai import openai_completion
+from nyan.openai import openai_completion, require_openai
 from nyan.mongo import get_topics_collection
 
 
@@ -59,6 +59,7 @@ def main(
     model_name: str,
     auto: bool,
 ) -> None:
+    require_openai()
     duration = int(duration_hours * 3600)
     clusters_obj = Clusters.load_from_mongo(
         mongo_config_path, get_current_ts(), duration

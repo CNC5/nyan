@@ -6,7 +6,7 @@ from jinja2 import Template
 from tqdm import tqdm
 
 from nyan.util import read_jsonl, gen_batch, write_jsonl
-from nyan.openai import openai_batch_completion
+from nyan.openai import openai_batch_completion, require_openai
 
 
 def process_text(text, max_words: int = 100):
@@ -37,7 +37,7 @@ def annotate_categories(
         results = openai_batch_completion(batch, model_name=model_name)
         for result in results:
             print("Text:", process_text(documents[document_index]["patched_text"]))
-            content = result.message.content.strip()
+            content = result.strip()
             print("Answer:", content)
             print()
             print()
@@ -56,6 +56,7 @@ def main(
     sample_rate,
     seed
 ):
+    require_openai()
     random.seed(seed)
     documents = list(read_jsonl(documents_path, sample_rate))
     with open(prompt_path) as f:

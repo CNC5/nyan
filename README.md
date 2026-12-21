@@ -77,3 +77,5 @@ kubectl apply -f nyan/
 ---
 > [!TIP]
 > You can provide `OPENAI_API_KEY` environment variable in the `core` container to use LLM-related features for both deployment scenarios.
+> The key is optional for the crawler and sender: without it they run as usual and only skip the per-cluster "other details" diffs.
+> Tools that cannot work without it (`nyan.topics`, `scripts/annotate_categories.py`) exit at startup if it is missing.
