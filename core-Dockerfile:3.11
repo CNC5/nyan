@@ -37,12 +37,12 @@ COPY --chown=nyan:nyan nyan nyan
 COPY --chown=nyan:nyan scripts scripts
 
 # Default command
-#CMD ["sh", "-c", "\
-#    python3 -m nyan.send \
-#      --channels-info-path $CHANNELS_INFO_PATH \
-#      --client-config-path $CLIENT_CONFIG_PATH \
-#      --mongo-config-path $MONGO_CONFIG_PATH \
-#      --annotator-config-path $ANNOTATOR_CONFIG_PATH \
-#      --renderer-config-path $RENDERER_CONFIG_PATH \
-#      --daemon-config-path $DAEMON_CONFIG_PATH \
-#    2>&1 | tee -a /app/log/core"]
+CMD ["sh", "-c", "\
+    python3 -m nyan.send \
+      --channels-info-path $CHANNELS_INFO_PATH \
+      --client-config-path $CLIENT_CONFIG_PATH \
+      --mongo-config-path $MONGO_CONFIG_PATH \
+      --annotator-config-path $ANNOTATOR_CONFIG_PATH \
+      --renderer-config-path $RENDERER_CONFIG_PATH \
+      --daemon-config-path $DAEMON_CONFIG_PATH \
+    2>&1 | tee -a /app/log/core"]
