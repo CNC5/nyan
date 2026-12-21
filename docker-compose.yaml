@@ -17,4 +17,5 @@ services:
     build:
       context: .
       dockerfile: crawler-Dockerfile:3.11
+    command: ["sh", "crawl.sh"]
     restart: always

@@ -6,5 +6,6 @@
     "database_name": "main",
     "documents_collection_name": "documents",
     "annotated_documents_collection_name": "annotated_documents",
-    "clusters_collection_name": "clusters"
+    "clusters_collection_name": "clusters",
+    "crawler_state_collection_name": "crawler_state"
 }

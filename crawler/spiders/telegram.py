@@ -1,13 +1,13 @@
 import json
-import shutil
 from datetime import datetime, timezone, timedelta
 
 import scrapy
 import html2text
+from pymongo import MongoClient
 
 
 def get_current_ts():
-    return int(datetime.now().replace(tzinfo=timezone.utc).timestamp())
+    return int(datetime.now(timezone.utc).timestamp())
 
 
 def process_views(views):
@@ -56,15 +56,21 @@ class TelegramSpider(scrapy.Spider):
         with open(kwargs.pop("channels_file")) as r:
             self.channels = json.load(r)["channels"]
             self.channels = {ch["name"]: ch for ch in self.channels}
-        assert "fetch_times" in kwargs
-        self.fetch_times_path = kwargs.pop("fetch_times")
-        with open(self.fetch_times_path) as r:
-            self.fetch_times = json.load(r)
+
+        with open("configs/mongo_config.json") as r:
+            config = json.load(r)
+        self.mongo_client = MongoClient(**config["client"])
+        state_collection_name = config.get("crawler_state_collection_name", "crawler_state")
+        self.state_collection = self.mongo_client[config["database_name"]][state_collection_name]
+        self.fetch_times = {doc["_id"]: doc["last_fetch_time"] for doc in self.state_collection.find()}
 
         assert "hours" in kwargs
         hours = int(kwargs.pop("hours"))
         self.until_ts = int((datetime.now() - timedelta(hours=hours)).timestamp())
         print("Considering last {} hours".format(hours))
+
+        # Posts newer than last fetch minus this window are re-crawled to refresh views
+        self.refresh_seconds = int(float(kwargs.pop("refresh_hours", 3)) * 3600)
 
         self.html2text = html2text_setup()
 
@@ -85,15 +91,13 @@ class TelegramSpider(scrapy.Spider):
                     url, current_ts, last_fetch_time, recrawl_time
                 ))
                 continue
-            yield scrapy.Request(url=url, callback=self.parse_channel)
+            stop_ts = max(self.until_ts, last_fetch_time - self.refresh_seconds)
+            yield scrapy.Request(url=url, callback=self.parse_channel, cb_kwargs={"stop_ts": stop_ts})
 
     def closed(self, reason):
-        temp_path = self.fetch_times_path + ".new"
-        with open(temp_path, "w") as w:
-            json.dump(self.fetch_times, w)
-        shutil.move(temp_path, self.fetch_times_path)
+        self.mongo_client.close()
 
-    def parse_channel(self, response):
+    def parse_channel(self, response, stop_ts):
         url = response.url
         channel_name = url.split("/")[-1].split("?")[0]
         history_path = "//body/main/div/section[contains(@class, 'tgme_channel_history')]/div"
@@ -123,13 +127,16 @@ class TelegramSpider(scrapy.Spider):
                 print(f"Unexpected error at {post_url}:", str(e))
                 continue
 
-        current_ts = get_current_ts()
-        self.fetch_times[channel_name] = current_ts
-        if not min_post_ts or min_post_ts < self.until_ts:
+        self.state_collection.update_one(
+            {"_id": channel_name},
+            {"$set": {"last_fetch_time": get_current_ts()}},
+            upsert=True
+        )
+        if not min_post_ts or min_post_ts < stop_ts:
             return
         url = url.split("?")[0]
         url += "?before={}".format(min_post_id)
-        yield scrapy.Request(url=url, callback=self.parse_channel)
+        yield scrapy.Request(url=url, callback=self.parse_channel, cb_kwargs={"stop_ts": stop_ts})
 
     def _parse_post(self, post_element, post_url):
         text_path = "div.tgme_widget_message_bubble > div.tgme_widget_message_text"
@@ -153,7 +160,7 @@ class TelegramSpider(scrapy.Spider):
 
         item["text"] = self._parse_html(text_element.extract_first())
         item["links"] = text_element.css("a::attr(href)").getall()
-        item["fetch_time"] = int(datetime.now().replace(tzinfo=timezone.utc).timestamp())
+        item["fetch_time"] = get_current_ts()
 
         views_element = post_element.css(views_path)
         if not views_element:
