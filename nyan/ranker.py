@@ -85,8 +85,8 @@ class Ranker:
                 "red": (max_views / red_views) if red_views != 0 else 1.0,
                 "purple": 1.0,
             }
-            logging.info("Blue views coefficient:", coefs["blue"])
-            logging.info("Red views coefficient:", coefs["red"])
+            logging.info("Blue views coefficient: %s", coefs["blue"])
+            logging.info("Red views coefficient: %s", coefs["red"])
 
         all_views_per_hour = [
             int(v * coefs[c.group]) for v, c in zip(all_views_per_hour, clusters)
@@ -96,11 +96,11 @@ class Ranker:
 
         border_index = max(0, min(n - 1, n * views_percentile // 100))
         border_views_per_hour = all_views_per_hour[border_index]
-        logging.info("Views border:", border_views_per_hour)
+        logging.info("Views border: %s", border_views_per_hour)
 
         higher_border_index = max(0, min(n - 1, n * higher_views_percentile // 100))
         higher_border_views_per_hour = all_views_per_hour[higher_border_index]
-        logging.info("Higher views border:", higher_border_views_per_hour)
+        logging.info("Higher views border: %s", higher_border_views_per_hour)
 
         hta = higher_trigger_age_minutes * 60
         filtered_clusters = []

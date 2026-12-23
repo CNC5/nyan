@@ -92,11 +92,18 @@ class ClipEmbedder:
             images=images, return_tensors="pt"
         )
         inputs = {k: v.to(self.model.device) for k, v in inputs.items()}
-        return cast(torch.Tensor, self.model.get_image_features(**inputs))
+        return self._unwrap_features(self.model.get_image_features(**inputs))
 
     def _process_texts_batch(self, texts: List[str]) -> torch.Tensor:
         inputs: Dict[str, torch.Tensor] = self.processor(
             text=texts, return_tensors="pt", padding=True
         )
         inputs = {k: v.to(self.model.device) for k, v in inputs.items()}
-        return cast(torch.Tensor, self.model.get_text_features(**inputs))
+        return self._unwrap_features(self.model.get_text_features(**inputs))
+
+    @staticmethod
+    def _unwrap_features(output: Any) -> torch.Tensor:
+        # transformers >= 5 returns a model output with projected features in pooler_output
+        if isinstance(output, torch.Tensor):
+            return output
+        return cast(torch.Tensor, output.pooler_output)

@@ -76,6 +76,11 @@ class TelegramSpider(scrapy.Spider):
 
         super().__init__(*args, **kwargs)
 
+    async def start(self):
+        # Scrapy >= 2.13 entry point; newer versions no longer fall back to start_requests()
+        for request in self.start_requests():
+            yield request
+
     def start_requests(self):
         channels = self.channels
         channels = [ch for ch in channels.values() if not ch.get("disabled", False)]

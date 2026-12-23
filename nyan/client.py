@@ -157,16 +157,16 @@ class TelegramClient:
                 text, issue=issue, reply_to=reply_to, parse_mode=parse_mode
             )
 
-        logging.info("Send status code:", response.status_code)
+        logging.info("Send status code: %s", response.status_code)
         if response.status_code == 400 and "description" in response.text:
             response_dict = response.json()
             description = response_dict["description"]
             if description == "Bad Request: message caption is too long":
                 response = self._send_text(text, issue=issue)
-                logging.info("Text only send status code:", response.status_code)
+                logging.info("Text only send status code: %s", response.status_code)
 
         if response.status_code != 200:
-            logging.info("Send error:", response.text)
+            logging.info("Send error: %s", response.text)
             return None
 
         result = response.json()["result"]
@@ -203,9 +203,9 @@ class TelegramClient:
             response = self._edit_text(message_id, text, issue=issue)
         else:
             response = self._edit_caption(message_id, text, issue=issue)
-        logging.info("Update status code:", response.status_code)
+        logging.info("Update status code: %s", response.status_code)
         if response.status_code != 200:
-            logging.info("Update error:", response.text)
+            logging.info("Update error: %s", response.text)
 
     def update_discussion_mapping(self, issue_name: str) -> None:
         if issue_name not in self.issues:

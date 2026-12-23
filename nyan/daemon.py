@@ -87,6 +87,7 @@ class Daemon:
         except Exception as e:
             logging.info(e)
             logging.info("Waiting for correct documents...")
+            sleep(10)
             return
         if not docs:
             logging.info("Waiting for documents...")
@@ -157,10 +158,11 @@ class Daemon:
         else:
             raise AssertionError()
         logging.info("%i docs loaded", len(docs))
-        max_pub_time = ts_to_dt(max([d.pub_time for d in docs])).strftime(
-            "%d-%m-%y %H:%M"
-        )
-        logging.info("Last document: %s", max_pub_time)
+        if docs:
+            max_pub_time = ts_to_dt(max([d.pub_time for d in docs])).strftime(
+                "%d-%m-%y %H:%M"
+            )
+            logging.info("Last document: %s", max_pub_time)
         return docs
 
     def print_bad_channels(self, docs: List[Document]) -> None:
