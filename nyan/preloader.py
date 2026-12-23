@@ -1,7 +1,8 @@
 """Fetch all models at image build time.
 
-Only depends on the standard library and huggingface_hub, so it can run
-before the rest of the code is copied into the image.
+Only depends on the standard library, huggingface_hub and the pinned
+requirements (joblib, scikit-learn), so it can run before the rest of the
+code is copied into the image.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import warnings
 from typing import Any, Callable, Dict, List, Tuple, TypeVar
 
 # Plain HTTP downloads time out on stalled connections, so _retry can handle them;
@@ -79,6 +81,20 @@ def fetch_release_models(
         raise SystemExit("Models archive does not contain {}".format(missing))
 
 
+def resave_sklearn_model(path: str) -> None:
+    # Release models were pickled with an older scikit-learn; re-saving them with
+    # the installed version silences InconsistentVersionWarning at load time
+    from joblib import dump, load  # type: ignore
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model = load(path)
+    if not any("Trying to unpickle estimator" in str(w.message) for w in caught):
+        return
+    dump(model, path)
+    logging.info("Re-saved %s with the installed scikit-learn", path)
+
+
 def _hf_files(repo_id: str, revision: str) -> List[str]:
     top_level = [f for f in list_repo_files(repo_id, revision=revision) if "/" not in f]
     files = [f for f in top_level if f.endswith(HF_FILE_EXTENSIONS)]
@@ -110,6 +126,8 @@ def main(annotator_config_path: str, models_dir: str, retries: int) -> None:
     with open(annotator_config_path) as r:
         config: Dict[str, Any] = json.load(r)
     fetch_release_models(config, models_dir, retries)
+    cat_detector_path = os.path.basename(config["cat_detector"]["path"])
+    resave_sklearn_model(os.path.join(models_dir, cat_detector_path))
     fetch_hf_models(config, retries)
 
 
