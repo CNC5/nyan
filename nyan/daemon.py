@@ -80,7 +80,7 @@ class Daemon:
             logging.info("No input documents!")
             return
 
-        logging.info("===== New iteration =====")
+        logging.debug("===== New iteration =====")
         clusters_offset = self.config["clusters_offset"]
         posted_clusters = self.load_posted_clusters(
             mongo_config_path, posted_clusters_path, clusters_offset
@@ -90,8 +90,7 @@ class Daemon:
         try:
             docs = self.read_documents(input_path, documents_offset, mongo_config_path)
         except Exception as e:
-            logging.info(e)
-            logging.info("Waiting for correct documents...")
+            logging.warning("Failed to read documents: %s", e)
             sleep(10)
             return
         if not docs:
@@ -99,20 +98,23 @@ class Daemon:
                 "No documents from any channel in the last %i seconds, "
                 "check that the crawler is fetching", documents_offset
             )
-            logging.info("Waiting for documents...")
             sleep(10)
             return
         annotated_docs = self.annotate_documents(docs, mongo_config_path)
 
         updates_count = posted_clusters.update_documents(annotated_docs)
-        logging.info("%i updated documents", updates_count)
+        logging.debug("%i updated documents", updates_count)
 
         new_clusters: List[Cluster] = self.clusterer(annotated_docs)
-        logging.info("%i clusters overall", len(new_clusters))
+        logging.debug("%i clusters overall", len(new_clusters))
 
         ranked_clusters: Dict[str, List[Cluster]] = self.ranker(new_clusters)
         num_clusters = sum([len(cl) for cl in ranked_clusters.values()])
-        logging.info("%i clusters in all issues after filtering", num_clusters)
+        logging.debug("%i clusters in all issues after filtering", num_clusters)
+        logging.info(
+            "Iteration: %i docs, %i clusters, %i after ranking",
+            len(docs), len(new_clusters), num_clusters
+        )
 
         for issue, clusters in ranked_clusters.items():
             for cluster in clusters:
@@ -126,10 +128,10 @@ class Daemon:
 
         if posted_clusters_path:
             posted_clusters.save(posted_clusters_path)
-            logging.info("%i clusters saved to file", len(posted_clusters))
+            logging.debug("%i clusters saved to file", len(posted_clusters))
         if mongo_config_path:
             saved_count = posted_clusters.save_to_mongo(mongo_config_path)
-            logging.info("%i clusters saved to Mongo", saved_count)
+            logging.debug("%i clusters saved to Mongo", saved_count)
 
     def load_posted_clusters(
         self,
@@ -144,9 +146,9 @@ class Daemon:
                 mongo_config_path, get_current_ts(), clusters_offset
             )
         elif posted_clusters_path and os.path.exists(posted_clusters_path):
-            logging.info("Reading clusters from file")
+            logging.debug("Reading clusters from file")
             posted_clusters = Clusters.load(posted_clusters_path)
-        logging.info("%i clusters loaded", len(posted_clusters))
+        logging.debug("%i clusters loaded", len(posted_clusters))
         return posted_clusters
 
     def read_documents(
@@ -156,7 +158,7 @@ class Daemon:
         mongo_config_path: Optional[str],
     ) -> List[Document]:
         if input_path and os.path.exists(input_path):
-            logging.info("Reading docs from file")
+            logging.debug("Reading docs from file")
             docs = read_documents_file(input_path, get_current_ts(), documents_offset)
         elif mongo_config_path:
             logging.debug("Reading docs from Mongo")
@@ -165,12 +167,12 @@ class Daemon:
             )
         else:
             raise AssertionError()
-        logging.info("%i docs loaded", len(docs))
+        logging.debug("%i docs loaded", len(docs))
         if docs:
             max_pub_time = ts_to_dt(max([d.pub_time for d in docs])).strftime(
                 "%d-%m-%y %H:%M"
             )
-            logging.info("Last document: %s", max_pub_time)
+            logging.debug("Last document: %s", max_pub_time)
         return docs
 
     def annotate_documents(
@@ -182,21 +184,21 @@ class Daemon:
             all_annotated_docs, remaining_docs = read_annotated_documents_mongo(
                 mongo_config_path, docs
             )
-            logging.info(
+            logging.debug(
                 "%i docs already annotated, %i docs to annotate",
                 len(all_annotated_docs), len(remaining_docs)
             )
 
         if remaining_docs:
             annotated_docs = self.annotator(remaining_docs)
-            logging.info("%i docs annotated", len(annotated_docs))
+            logging.debug("%i docs annotated", len(annotated_docs))
 
         if mongo_config_path and remaining_docs:
             write_annotated_documents_mongo(mongo_config_path, annotated_docs)
             all_annotated_docs += annotated_docs
 
         final_docs = self.annotator.postprocess(all_annotated_docs)
-        logging.info("%i docs before clustering", len(final_docs))
+        logging.debug("%i docs before clustering", len(final_docs))
 
         return final_docs
 
@@ -241,12 +243,11 @@ class Daemon:
                     "Update message %i at %s: %s",
                     message.message_id, message.issue, posted_cluster.cropped_title
                 )
-                logging.info("Discussion message id: %s", discussion_message.message_id)
 
                 is_caption = bool(posted_cluster.images) or bool(posted_cluster.videos)
                 self.client.update_message(message, cluster_text, is_caption)
             else:
-                logging.info(
+                logging.debug(
                     "Same cluster %i at %s: %s",
                     message.message_id, message.issue, posted_cluster.cropped_title
                 )
@@ -285,7 +286,7 @@ class Daemon:
         self.client.update_discussion_mapping(issue_name)
         discussion_message = self.client.get_discussion(message)
         if discussion_message.message_id is None:
-            logging.info("No discussion message for %i", message.message_id)
+            logging.warning("No discussion message for %i", message.message_id)
             return
         logging.info("Discussion message id: %i", discussion_message.message_id)
 
@@ -312,11 +313,9 @@ class Daemon:
         max_index = sims.argmax()
         max_sim = sims[max_index]
         best_cluster = clusters[max_index]
-        logging.info(
-            "Closest cluster:",
-            max_sim,
-            cluster.cropped_title,
-            best_cluster.cropped_title,
+        logging.debug(
+            "Closest cluster: %.3f %s -> %s",
+            max_sim, cluster.cropped_title, best_cluster.cropped_title
         )
 
         if best_cluster.pub_time_percentile > cluster.pub_time_percentile:

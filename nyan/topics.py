@@ -23,11 +23,11 @@ def extract_topics(
         template = Template(f.read())
 
     prompt = template.render(clusters=clusters).strip() + "\n"
-    logging.info(prompt)
+    logging.debug(prompt)
 
     messages = [{"role": "user", "content": prompt}]
     content = openai_completion(messages=messages, model_name=model_name)
-    logging.info(content)
+    logging.debug(content)
 
     content = content[content.find("{") : content.rfind("}") + 1]
     topics: List[Dict[str, Any]] = json.loads(content)["topics"]

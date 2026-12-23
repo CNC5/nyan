@@ -36,12 +36,12 @@ class Ranker:
                     filtered_clusters.append(cluster)
             clusters = filtered_clusters
 
-            logging.info("Issue: %s, clusters after first filter: %i", issue_name, len(clusters))
+            logging.debug("Issue: %s, clusters after first filter: %i", issue_name, len(clusters))
 
             if len(clusters) <= 3:
                 final_clusters[issue_name].extend(clusters)
                 for cluster in clusters:
-                    logging.info(
+                    logging.debug(
                         "Added as no other clusters: %i %s",
                         cluster.views_per_hour, cluster.cropped_title
                     )
@@ -85,8 +85,8 @@ class Ranker:
                 "red": (max_views / red_views) if red_views != 0 else 1.0,
                 "purple": 1.0,
             }
-            logging.info("Blue views coefficient: %s", coefs["blue"])
-            logging.info("Red views coefficient: %s", coefs["red"])
+            logging.debug("Blue views coefficient: %s", coefs["blue"])
+            logging.debug("Red views coefficient: %s", coefs["red"])
 
         all_views_per_hour = [
             int(v * coefs[c.group]) for v, c in zip(all_views_per_hour, clusters)
@@ -96,11 +96,11 @@ class Ranker:
 
         border_index = max(0, min(n - 1, n * views_percentile // 100))
         border_views_per_hour = all_views_per_hour[border_index]
-        logging.info("Views border: %s", border_views_per_hour)
+        logging.debug("Views border: %s", border_views_per_hour)
 
         higher_border_index = max(0, min(n - 1, n * higher_views_percentile // 100))
         higher_border_views_per_hour = all_views_per_hour[higher_border_index]
-        logging.info("Higher views border: %s", higher_border_views_per_hour)
+        logging.debug("Higher views border: %s", higher_border_views_per_hour)
 
         hta = higher_trigger_age_minutes * 60
         filtered_clusters = []
@@ -110,14 +110,14 @@ class Ranker:
             age = cluster.age
             if age > hta and views_per_hour >= border_views_per_hour:
                 filtered_clusters.append(cluster)
-                logging.info("Added by views: %i %s", views_per_hour, cropped_title)
+                logging.debug("Added by views: %i %s", views_per_hour, cropped_title)
             elif age < hta and views_per_hour >= higher_border_views_per_hour:
                 cluster.is_important = True
                 filtered_clusters.append(cluster)
-                logging.info(
+                logging.debug(
                     "Added by views (important): %i %s",
                     views_per_hour, cropped_title
                 )
             elif not cluster.messages:
-                logging.info("Skipped by views: %i %s", views_per_hour, cropped_title)
+                logging.debug("Skipped by views: %i %s", views_per_hour, cropped_title)
         return filtered_clusters

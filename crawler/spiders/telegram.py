@@ -67,7 +67,7 @@ class TelegramSpider(scrapy.Spider):
         assert "hours" in kwargs
         hours = int(kwargs.pop("hours"))
         self.until_ts = int((datetime.now() - timedelta(hours=hours)).timestamp())
-        print("Considering last {} hours".format(hours))
+        self.logger.info("Considering last %i hours", hours)
 
         # Posts newer than last fetch minus this window are re-crawled to refresh views
         self.refresh_seconds = int(float(kwargs.pop("refresh_hours", 3)) * 3600)
@@ -92,9 +92,10 @@ class TelegramSpider(scrapy.Spider):
             recrawl_time = self.channels[channel_name].get("recrawl_time", 0)
             assert current_ts >= last_fetch_time
             if current_ts - last_fetch_time < recrawl_time:
-                print("Skip {}, current ts: {}, last fetch ts: {}, recrawl interval: {}".format(
+                self.logger.debug(
+                    "Skip %s, current ts: %i, last fetch ts: %i, recrawl interval: %i",
                     url, current_ts, last_fetch_time, recrawl_time
-                ))
+                )
                 continue
             stop_ts = max(self.until_ts, last_fetch_time - self.refresh_seconds)
             yield scrapy.Request(url=url, callback=self.parse_channel, cb_kwargs={"stop_ts": stop_ts})
@@ -129,7 +130,7 @@ class TelegramSpider(scrapy.Spider):
                     continue
                 yield item
             except Exception as e:
-                print(f"Unexpected error at {post_url}:", str(e))
+                self.logger.warning("Unexpected error at %s: %s", post_url, e)
                 continue
 
         self.state_collection.update_one(

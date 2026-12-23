@@ -136,7 +136,7 @@ class TelegramClient:
         photo_contents: Optional[Dict[str, Tuple[bytes, str]]] = None,
     ) -> Optional[MessageId]:
         if issue_name not in self.issues:
-            logging.info(ISSUE_WARNING.format(issue_name=issue_name))
+            logging.warning(ISSUE_WARNING.format(issue_name=issue_name))
             return None
         issue = self.issues[issue_name]
         photo_contents = photo_contents or dict()
@@ -176,7 +176,7 @@ class TelegramClient:
                 text, issue=issue, reply_to=reply_to, parse_mode=parse_mode
             )
 
-        logging.info("Send status code: %s", response.status_code)
+        logging.debug("Send status code: %s", response.status_code)
         if response.status_code == 400 and "description" in response.text:
             response_dict = response.json()
             description = response_dict["description"]
@@ -184,10 +184,10 @@ class TelegramClient:
                 response = self._send_text(
                     text, issue=issue, reply_to=reply_to, parse_mode=parse_mode
                 )
-                logging.info("Text only send status code: %s", response.status_code)
+                logging.debug("Text only send status code: %s", response.status_code)
 
         if response.status_code != 200:
-            logging.info("Send error: %s", response.text)
+            logging.warning("Send error: %s", response.text)
             return None
 
         result = response.json()["result"]
@@ -227,13 +227,13 @@ class TelegramClient:
             # Media send may have fallen back to a text message
             if response.status_code == 400 and NO_CAPTION_ERROR in response.text:
                 response = self._edit_text(message_id, text, issue=issue)
-        logging.info("Update status code: %s", response.status_code)
+        logging.debug("Update status code: %s", response.status_code)
         if response.status_code != 200:
-            logging.info("Update error: %s", response.text)
+            logging.warning("Update error: %s", response.text)
 
     def update_discussion_mapping(self, issue_name: str) -> None:
         if issue_name not in self.issues:
-            logging.info("Missing issue '%s' in client config", issue_name)
+            logging.warning("Missing issue '%s' in client config", issue_name)
             return None
         issue = self.issues[issue_name]
         updates = self._get_updates(issue)
