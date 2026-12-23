@@ -53,6 +53,15 @@ class Daemon:
         self.renderer = Renderer(renderer_config_path, self.channels)
         logging.debug("ranker init")
         self.ranker = Ranker(ranker_config_path)
+        skipped = [
+            c["issue_name"] for c in self.ranker.config["issues"]
+            if c["issue_name"] not in self.client.issues
+        ]
+        if skipped:
+            logging.warning(
+                "Issues missing from client config will not be posted: %s",
+                ", ".join(skipped)
+            )
 
         assert os.path.exists(daemon_config_path)
         with open(daemon_config_path) as r:
@@ -108,7 +117,10 @@ class Daemon:
         new_clusters: List[Cluster] = self.clusterer(annotated_docs)
         logging.debug("%i clusters overall", len(new_clusters))
 
-        ranked_clusters: Dict[str, List[Cluster]] = self.ranker(new_clusters)
+        ranked_clusters: Dict[str, List[Cluster]] = {
+            issue: clusters for issue, clusters in self.ranker(new_clusters).items()
+            if issue in self.client.issues
+        }
         num_clusters = sum([len(cl) for cl in ranked_clusters.values()])
         logging.debug("%i clusters in all issues after filtering", num_clusters)
         logging.info(
