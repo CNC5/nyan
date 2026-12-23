@@ -10,6 +10,13 @@ from nyan.util import Serializable
 
 
 ISSUE_WARNING = "Warning: Missing issue '{issue_name}' in the client config."
+# Media send failures that are worth retrying as a plain text message
+TEXT_FALLBACK_ERRORS = (
+    "Bad Request: message caption is too long",
+    "Bad Request: failed to get HTTP URL content",
+    "Bad Request: wrong file identifier/HTTP URL specified",
+)
+NO_CAPTION_ERROR = "Bad Request: there is no caption in the message to edit"
 BOT_TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
 CHANNEL_ID_ENV = "TELEGRAM_CHANNEL_ID"
 DISCUSSION_ID_ENV = "TELEGRAM_DISCUSSION_ID"
@@ -161,8 +168,10 @@ class TelegramClient:
         if response.status_code == 400 and "description" in response.text:
             response_dict = response.json()
             description = response_dict["description"]
-            if description == "Bad Request: message caption is too long":
-                response = self._send_text(text, issue=issue)
+            if description in TEXT_FALLBACK_ERRORS:
+                response = self._send_text(
+                    text, issue=issue, reply_to=reply_to, parse_mode=parse_mode
+                )
                 logging.info("Text only send status code: %s", response.status_code)
 
         if response.status_code != 200:
@@ -203,6 +212,9 @@ class TelegramClient:
             response = self._edit_text(message_id, text, issue=issue)
         else:
             response = self._edit_caption(message_id, text, issue=issue)
+            # Media send may have fallen back to a text message
+            if response.status_code == 400 and NO_CAPTION_ERROR in response.text:
+                response = self._edit_text(message_id, text, issue=issue)
         logging.info("Update status code: %s", response.status_code)
         if response.status_code != 200:
             logging.info("Update error: %s", response.text)

@@ -13,9 +13,13 @@ services:
       dockerfile: core-Dockerfile:3.11
     env_file: .env
     restart: on-failure
+    volumes:
+      - ./configs:/app/configs:ro
   crawler:
     build:
       context: .
       dockerfile: crawler-Dockerfile:3.11
     command: ["sh", "crawl.sh"]
     restart: always
+    volumes:
+      - ./configs:/app/configs:ro
