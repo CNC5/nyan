@@ -27,6 +27,7 @@ def main(
         channels_info_path=channels_info_path,
         renderer_config_path=renderer_config_path,
         daemon_config_path=daemon_config_path,
+        mongo_config_path=mongo_config_path,
     )
     logging.info("daemon starting")
     daemon.run(input_path, mongo_config_path, posted_clusters_path)

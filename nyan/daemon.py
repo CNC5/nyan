@@ -2,7 +2,7 @@ import logging
 import os
 import json
 from time import sleep
-from typing import Dict, Any, Optional, List, cast
+from typing import Dict, Any, Optional, List, Tuple, cast
 
 from sklearn.metrics.pairwise import cosine_similarity  # type: ignore
 
@@ -11,6 +11,7 @@ from nyan.client import TelegramClient
 from nyan.clusters import Clusters, Cluster
 from nyan.clusterer import Clusterer
 from nyan.channels import Channels
+from nyan.mongo import ImageCache
 from nyan.ranker import Ranker
 from nyan.renderer import Renderer
 from nyan.document import (
@@ -33,13 +34,19 @@ class Daemon:
         channels_info_path: str,
         renderer_config_path: str,
         daemon_config_path: str,
+        mongo_config_path: Optional[str] = None,
     ) -> None:
+        self.image_cache: Optional[ImageCache] = None
+        if mongo_config_path:
+            self.image_cache = ImageCache(mongo_config_path)
         logging.debug("client init")
         self.client = TelegramClient(client_config_path)
         logging.debug("channels init")
         self.channels = Channels(channels_info_path)
         logging.debug("annotator init")
-        self.annotator = Annotator(annotator_config_path, self.channels)
+        self.annotator = Annotator(
+            annotator_config_path, self.channels, image_cache=self.image_cache
+        )
         logging.debug("clusterer init")
         self.clusterer = Clusterer(clusterer_config_path)
         logging.debug("renderer init")
@@ -234,7 +241,7 @@ class Daemon:
                     "Update message %i at %s: %s",
                     message.message_id, message.issue, posted_cluster.cropped_title
                 )
-                logging.info("Discussion message id: %i", discussion_message.message_id)
+                logging.info("Discussion message id: %s", discussion_message.message_id)
 
                 is_caption = bool(posted_cluster.images) or bool(posted_cluster.videos)
                 self.client.update_message(message, cluster_text, is_caption)
@@ -251,10 +258,14 @@ class Daemon:
         self.client.update_discussion_mapping(issue_name)
 
         reply_to = self.calc_reply_to(cluster, posted_clusters, issue_name)
+        photo_contents: Dict[str, Tuple[bytes, str]] = dict()
+        if self.image_cache:
+            photo_contents = self.image_cache.get_many(cluster.images)
         message = self.client.send_message(
             cluster_text,
             issue_name,
             photos=cluster.images,
+            photo_contents=photo_contents,
             videos=cluster.videos,
             reply_to=reply_to,
         )
@@ -273,6 +284,9 @@ class Daemon:
 
         self.client.update_discussion_mapping(issue_name)
         discussion_message = self.client.get_discussion(message)
+        if discussion_message.message_id is None:
+            logging.info("No discussion message for %i", message.message_id)
+            return
         logging.info("Discussion message id: %i", discussion_message.message_id)
 
         for doc in cluster.docs:

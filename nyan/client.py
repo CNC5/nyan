@@ -133,19 +133,31 @@ class TelegramClient:
         videos: Sequence[str] = tuple(),
         reply_to: Optional[int] = None,
         parse_mode: str = "html",
+        photo_contents: Optional[Dict[str, Tuple[bytes, str]]] = None,
     ) -> Optional[MessageId]:
         if issue_name not in self.issues:
             logging.info(ISSUE_WARNING.format(issue_name=issue_name))
             return None
         issue = self.issues[issue_name]
+        photo_contents = photo_contents or dict()
         response = None
         if len(photos) == 1:
             response = self._send_photo(
-                text, photos[0], issue=issue, reply_to=reply_to, parse_mode=parse_mode
+                text,
+                photos[0],
+                issue=issue,
+                reply_to=reply_to,
+                parse_mode=parse_mode,
+                photo_contents=photo_contents,
             )
         elif len(photos) > 1:
             response = self._send_photos(
-                text, photos, issue=issue, reply_to=reply_to, parse_mode=parse_mode
+                text,
+                photos,
+                issue=issue,
+                reply_to=reply_to,
+                parse_mode=parse_mode,
+                photo_contents=photo_contents,
             )
         elif len(animations) >= 1:
             response = self._send_animation(
@@ -296,19 +308,25 @@ class TelegramClient:
         issue: IssueConfig,
         reply_to: Optional[int] = None,
         parse_mode: str = "html",
+        photo_contents: Optional[Dict[str, Tuple[bytes, str]]] = None,
     ) -> Response:
         url_template = self.host + "/bot{}/sendPhoto"
-        params = {
+        params: Dict[str, Any] = {
             "chat_id": issue.channel_id,
             "caption": text,
-            "photo": photo,
             "parse_mode": parse_mode,
             "disable_notification": True,
         }
+        files = None
+        if photo_contents and photo in photo_contents:
+            content, content_type = photo_contents[photo]
+            files = {"photo": ("photo", content, content_type)}
+        else:
+            params["photo"] = photo
         if reply_to:
             params["reply_to_message_id"] = reply_to
             params["allow_sending_without_reply"] = True
-        return self._post(url_template.format(issue.bot_token), params)
+        return self._post(url_template.format(issue.bot_token), params, files=files)
 
     def _send_animation(
         self,
@@ -359,17 +377,25 @@ class TelegramClient:
         issue: IssueConfig,
         reply_to: Optional[int] = None,
         parse_mode: str = "html",
+        photo_contents: Optional[Dict[str, Tuple[bytes, str]]] = None,
     ) -> Response:
         url_template = self.host + "/bot{}/sendMediaGroup"
-        media = [
-            {
+        photo_contents = photo_contents or dict()
+        media = []
+        files: Dict[str, Tuple[str, bytes, str]] = dict()
+        for i, photo in enumerate(photos):
+            media_ref = photo
+            if photo in photo_contents:
+                name = "photo{}".format(i)
+                content, content_type = photo_contents[photo]
+                files[name] = (name, content, content_type)
+                media_ref = "attach://{}".format(name)
+            media.append({
                 "type": "photo",
-                "media": photo,
+                "media": media_ref,
                 "caption": text if i == 0 else "",
                 "parse_mode": parse_mode,
-            }
-            for i, photo in enumerate(photos)
-        ]
+            })
         params = {
             "chat_id": issue.channel_id,
             "disable_notification": True,
@@ -378,7 +404,7 @@ class TelegramClient:
         if reply_to:
             params["reply_to_message_id"] = reply_to
             params["allow_sending_without_reply"] = True
-        return self._post(url_template.format(issue.bot_token), params)
+        return self._post(url_template.format(issue.bot_token), params, files=files or None)
 
     def _edit_text(
         self, message_id: int, text: str, issue: IssueConfig, parse_mode: str = "html"
@@ -420,5 +446,7 @@ class TelegramClient:
             issue.last_update_id = max(issue.last_update_id, update["update_id"]) + 1
         return updates
 
-    def _post(self, url: str, params: Dict[str, Any]) -> Response:
-        return self.client.post(url, data=params)
+    def _post(
+        self, url: str, params: Dict[str, Any], files: Optional[Dict[str, Any]] = None
+    ) -> Response:
+        return self.client.post(url, data=params, files=files)

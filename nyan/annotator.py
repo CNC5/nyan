@@ -1,6 +1,6 @@
 import json
 import re
-from typing import List
+from typing import List, Optional
 from urllib.parse import unquote, urlparse
 
 from tqdm import tqdm
@@ -12,11 +12,17 @@ from nyan.classifier import ClassifierHead
 from nyan.embedder import Embedder
 from nyan.text import TextProcessor
 from nyan.image import ImageProcessor
+from nyan.mongo import ImageCache
 from nyan.tokenizer import Tokenizer
 
 
 class Annotator:
-    def __init__(self, config_path: str, channels: Channels):
+    def __init__(
+        self,
+        config_path: str,
+        channels: Channels,
+        image_cache: Optional[ImageCache] = None,
+    ):
         assert isinstance(channels, Channels), "Wrong channels argument in Annotator"
         with open(config_path) as r:
             config = json.load(r)
@@ -27,7 +33,9 @@ class Annotator:
 
         self.image_processor = None
         if "image_processor" in config:
-            self.image_processor = ImageProcessor(config["image_processor"])
+            self.image_processor = ImageProcessor(
+                config["image_processor"], image_cache=image_cache
+            )
 
         self.lang_detector = None
         if "lang_detector" in config:

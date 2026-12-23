@@ -1,3 +1,4 @@
+from io import BytesIO
 from typing import TypeVar, Callable, Dict, List, Any, cast
 
 import numpy as np
@@ -41,12 +42,21 @@ class ClipEmbedder:
             if not url.startswith("http://") and not url.startswith("https://"):
                 continue
             try:
-                response = requests.get(url, stream=True)
+                response = requests.get(url, timeout=30)
             except Exception:
                 continue
             if response.status_code != 200:
                 continue
-            images.append({"url": url, "content": Image.open(response.raw)})
+            try:
+                content = Image.open(BytesIO(response.content))
+            except Exception:
+                continue
+            images.append({
+                "url": url,
+                "content": content,
+                "bytes": response.content,
+                "content_type": response.headers.get("Content-Type", "image/jpeg"),
+            })
         return images
 
     def embed_images(self, images: List[Image.Image]) -> NDArray[np.float32]:
