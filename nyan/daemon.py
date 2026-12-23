@@ -1,10 +1,8 @@
 import logging
 import os
 import json
-from collections import Counter
 from time import sleep
 from typing import Dict, Any, Optional, List, cast
-from typing import Counter as CounterT
 
 from sklearn.metrics.pairwise import cosine_similarity  # type: ignore
 
@@ -90,10 +88,13 @@ class Daemon:
             sleep(10)
             return
         if not docs:
+            logging.warning(
+                "No documents from any channel in the last %i seconds, "
+                "check that the crawler is fetching", documents_offset
+            )
             logging.info("Waiting for documents...")
             sleep(10)
             return
-        self.print_bad_channels(docs)
         annotated_docs = self.annotate_documents(docs, mongo_config_path)
 
         updates_count = posted_clusters.update_documents(annotated_docs)
@@ -131,7 +132,7 @@ class Daemon:
     ) -> Clusters:
         posted_clusters = Clusters()
         if mongo_config_path:
-            logging.info("Reading clusters from Mongo")
+            logging.debug("Reading clusters from Mongo")
             posted_clusters = Clusters.load_from_mongo(
                 mongo_config_path, get_current_ts(), clusters_offset
             )
@@ -151,7 +152,7 @@ class Daemon:
             logging.info("Reading docs from file")
             docs = read_documents_file(input_path, get_current_ts(), documents_offset)
         elif mongo_config_path:
-            logging.info("Reading docs from Mongo")
+            logging.debug("Reading docs from Mongo")
             docs = read_documents_mongo(
                 mongo_config_path, get_current_ts(), documents_offset
             )
@@ -164,15 +165,6 @@ class Daemon:
             )
             logging.info("Last document: %s", max_pub_time)
         return docs
-
-    def print_bad_channels(self, docs: List[Document]) -> None:
-        doc_channels_cnt: CounterT[str] = Counter()
-        for doc in docs:
-            doc_channels_cnt[doc.channel_id] += 1
-        for channel_id, channel in self.channels:
-            cnt = doc_channels_cnt.get(channel_id, 0)
-            if cnt <= 1 and not channel.disabled and channel.issue == "main":
-                logging.info("Warning: %i docs from channel %s", cnt, channel_id)
 
     def annotate_documents(
         self, docs: List[Document], mongo_config_path: Optional[str]
