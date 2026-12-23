@@ -15,6 +15,14 @@ services:
     restart: on-failure
     volumes:
       - ./configs:/app/configs:ro
+    # Uncomment to run on GPU (requires NVIDIA Container Toolkit on the host)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           device_ids: ["0"]  # pin to a GPU index or UUID from nvidia-smi -L
+    #           capabilities: [gpu]
   crawler:
     build:
       context: .

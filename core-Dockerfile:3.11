@@ -1,4 +1,24 @@
-FROM python:3.11 AS base
+ARG CUDA_IMAGE=nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+FROM ${CUDA_IMAGE} AS base
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+# Ubuntu 22.04 ships Python 3.10; take 3.11 from deadsnakes plus the build deps python:3.11 had
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends software-properties-common gpg-agent \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3.11 python3.11-dev python3.11-venv \
+        build-essential git curl ca-certificates libjpeg-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# venv first on PATH so python3/pip below resolve to 3.11
+RUN python3.11 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 ENV CHANNELS_INFO_PATH="channels.json"
 ENV CLIENT_CONFIG_PATH="configs/client_config.json"
@@ -20,6 +40,10 @@ RUN groupadd --gid $NYAN_GID nyan \
     && useradd --uid $NYAN_UID --gid $NYAN_GID --no-log-init nyan \
     && mkdir -p /home/nyan /app/hf-cache /app/models /app/data \
     && chown -R nyan:nyan /app /home/nyan
+
+# CUDA torch first, so the CPU extra index in requirements.txt sees it as satisfied
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124
+RUN pip install --upgrade pip && pip install torch --index-url $TORCH_INDEX_URL
 
 COPY requirements.txt requirements.txt
 RUN pip install -r requirements.txt
