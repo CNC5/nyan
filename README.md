@@ -45,6 +45,15 @@ cd nyan
 docker compose up -d
 ```
 
+## Dry run
+
+To check config changes (e.g. filter rules in `configs/annotator_config.json`) against the current Mongo state without posting anything or writing to Mongo:
+```
+docker compose run --rm -v "$PWD/out:/out" core python3 -m nyan.dry_run --mongo-config-path configs/mongo_config.json --output-path /out/dry_run.html
+```
+It prints a summary and writes an HTML report with the messages that would be posted (labelled NEW or UPDATE), and a filter report: docs newly skipped, text diffs against cached annotations, and the number of docs each `rm_substrings`/`skip_substrings` rule matched.
+By default cached docs only get their text steps re-run; pass `--reannotate full` to recompute embeddings and categories too.
+
 ## Kubernetes setup
 
 Assuming you already have a running kubernetes cluster.
