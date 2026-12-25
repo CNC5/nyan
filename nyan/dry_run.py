@@ -13,13 +13,18 @@ import argparse
 import copy
 import difflib
 import html
+import itertools
 import json
 import logging
 import os
 import sys
+import time
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Dict, Any, List, Optional, Tuple, Counter as CounterT
+from typing import (
+    Dict, Any, Iterator, List, Optional, Set, Tuple, Counter as CounterT
+)
 
 from nyan.annotator import Annotator
 from nyan.channels import Channels
@@ -32,13 +37,50 @@ from nyan.document import (
 )
 from nyan.ranker import Ranker
 from nyan.renderer import Renderer
+from nyan.text import TextProcessor
 from nyan.util import get_current_ts
+
+
+class Timings:
+    def __init__(self) -> None:
+        self.steps: List[Tuple[str, float]] = []
+
+    @contextmanager
+    def __call__(self, name: str) -> Iterator[None]:
+        start = time.monotonic()
+        yield
+        elapsed = time.monotonic() - start
+        self.steps.append((name, elapsed))
+        logging.info("%s took %.1fs", name, elapsed)
+
+    def summary(self) -> str:
+        return ", ".join("{}={:.1f}s".format(n, t) for n, t in self.steps)
+
+
+@dataclass
+class SkippedDoc:
+    doc: Document
+    reason: str
+    matched: List[str]
+    old_text: str
+    # Current cleaned text as if no skip rule fired, comparable to old_text
+    new_text: str
+    # Matches that cleaning removed, shown with context from the checked text
+    excerpts: List[str]
+
+
+@dataclass
+class ChangedDoc:
+    doc: Document
+    matched: List[str]
+    old_text: str
+    new_text: str
 
 
 @dataclass
 class FilterReport:
-    newly_skipped: List[Tuple[Document, List[str]]] = field(default_factory=list)
-    text_changed: List[Tuple[Document, str, List[str]]] = field(default_factory=list)
+    newly_skipped: List[SkippedDoc] = field(default_factory=list)
+    text_changed: List[ChangedDoc] = field(default_factory=list)
     obscene_flipped: List[Document] = field(default_factory=list)
     discarded: CounterT[str] = field(default_factory=Counter)
     rm_counts: CounterT[str] = field(default_factory=Counter)
@@ -69,14 +111,57 @@ def discard_reason(doc: Document) -> Optional[str]:
     return None
 
 
+def clean_ignoring_skip(text_processor: TextProcessor, raw_text: str) -> str:
+    """TextProcessor.__call__ without the skip checks."""
+    text = text_processor.remove_bad_text(raw_text)
+    for step in text_processor.pipeline:
+        text = step(text)
+    return text_processor.remove_bad_text(text).strip()
+
+
+def excerpt(text: str, ss: str, width: int = 60) -> str:
+    start = text.find(ss)
+    left = max(0, start - width)
+    right = min(len(text), start + len(ss) + width)
+    return "{}{}{}".format(
+        "…" if left > 0 else "",
+        text[left:right].replace("\n", " ⏎ "),
+        "…" if right < len(text) else "",
+    )
+
+
+def explain_skip(
+    text_processor: TextProcessor, raw_text: str
+) -> Tuple[str, List[str], str]:
+    """Replay TextProcessor.__call__ stage by stage to find what emptied the text.
+
+    Returns the path name, the matched skip substrings and the text as it was
+    right before the deciding check.
+    """
+    skip_substrings = text_processor.skip_substrings
+    matched = [ss for ss in skip_substrings if ss in raw_text]
+    if matched:
+        return "skip rule on raw text", matched, raw_text
+    text = text_processor.remove_bad_text(raw_text)
+    for step in text_processor.pipeline:
+        text = step(text)
+    matched = [ss for ss in skip_substrings if ss in text]
+    if matched:
+        return "skip rule after cleaning", matched, text
+    if not text_processor.remove_bad_text(text).strip():
+        return "nothing left after cleaning", [], text
+    return "unknown", [], text
+
+
 def reannotate_text(annotator: Annotator, doc: Document) -> Document:
     """Re-run the text-only annotator steps, keeping cached embeddings."""
     doc.has_obscene = False
+    # Tokenize is skipped: it dominates runtime and nothing downstream reads
+    # doc.tokens, which the daemon only stores
     doc.tokens = None
     pipeline = (
         annotator.process_channels_info,
         annotator.clean_text,
-        annotator.tokenize,
         annotator.has_obscene,
         annotator.predict_language,
     )
@@ -90,6 +175,7 @@ def annotate(
     docs: List[Document],
     mongo_config_path: str,
     mode: str,
+    timed: Timings,
 ) -> Tuple[List[Document], FilterReport]:
     report = FilterReport()
     text_processor = annotator.text_processor
@@ -101,9 +187,10 @@ def annotate(
         for ss in text_processor.skip_substrings:
             report.skip_counts[ss] += int(ss in doc.text)
 
-    cached_docs, remaining_docs = read_annotated_documents_mongo(
-        mongo_config_path, docs
-    )
+    with timed("read cache"):
+        cached_docs, remaining_docs = read_annotated_documents_mongo(
+            mongo_config_path, docs
+        )
     logging.info(
         "%i docs cached, %i docs to annotate", len(cached_docs), len(remaining_docs)
     )
@@ -111,11 +198,14 @@ def annotate(
 
     if mode == "full":
         to_annotate = cached_docs + remaining_docs
-        annotated_docs = annotator(to_annotate) if to_annotate else []
+        with timed("annotate"):
+            annotated_docs = annotator(to_annotate) if to_annotate else []
     else:
-        annotated_docs = [reannotate_text(annotator, doc) for doc in cached_docs]
+        with timed("reannotate text"):
+            annotated_docs = [reannotate_text(annotator, doc) for doc in cached_docs]
         if remaining_docs:
-            annotated_docs += annotator(remaining_docs)
+            with timed("annotate"):
+                annotated_docs += annotator(remaining_docs)
 
     annotated_urls = {doc.url for doc in annotated_docs}
     for doc in annotated_docs:
@@ -126,15 +216,19 @@ def annotate(
         new_text = doc.patched_text or ""
         raw_text = doc.text or ""
         if old_text and not new_text:
-            matched = [ss for ss in text_processor.skip_substrings if ss in raw_text]
-            report.newly_skipped.append((doc, matched))
-        elif old_text != new_text:
-            diff = "\n".join(difflib.unified_diff(
-                old_text.splitlines(), new_text.splitlines(),
-                "cached", "current", lineterm="", n=1,
+            reason, matched, checked_text = explain_skip(text_processor, raw_text)
+            cleaned = clean_ignoring_skip(text_processor, raw_text)
+            report.newly_skipped.append(SkippedDoc(
+                doc=doc, reason=reason, matched=matched,
+                old_text=old_text, new_text=cleaned,
+                excerpts=[excerpt(checked_text, ss) for ss in matched
+                          if ss not in cleaned],
             ))
+        elif old_text != new_text:
             matched = [ss for ss in text_processor.rm_substrings if ss in raw_text]
-            report.text_changed.append((doc, diff, matched))
+            report.text_changed.append(ChangedDoc(
+                doc=doc, matched=matched, old_text=old_text, new_text=new_text,
+            ))
         if old_doc.has_obscene != doc.has_obscene:
             report.obscene_flipped.append(doc)
 
@@ -147,7 +241,9 @@ def annotate(
         if reason:
             report.discarded[reason] += 1
 
-    return annotator.postprocess(annotated_docs), report
+    with timed("postprocess"):
+        final_docs = annotator.postprocess(annotated_docs)
+    return final_docs, report
 
 
 def plan_messages(
@@ -203,6 +299,89 @@ def esc(text: Any) -> str:
     return html.escape(str(text))
 
 
+def render_line(
+    cls: str,
+    prefix: str,
+    line: str,
+    changed: Set[int],
+    marks: List[str],
+) -> str:
+    marked: Set[int] = set()
+    for ss in marks:
+        pos = line.find(ss) if ss else -1
+        while pos != -1:
+            marked.update(range(pos, pos + len(ss)))
+            pos = line.find(ss, pos + 1)
+    chunks = []
+    runs = itertools.groupby(
+        range(len(line)), key=lambda i: (i in changed, i in marked)
+    )
+    for (is_changed, is_marked), group in runs:
+        indices = list(group)
+        chunk = esc(line[indices[0]:indices[-1] + 1])
+        if is_marked:
+            chunk = "<mark>{}</mark>".format(chunk)
+        if is_changed:
+            chunk = "<span class='dx'>{}</span>".format(chunk)
+        chunks.append(chunk)
+    return "<div class='{}'>{}{}</div>".format(cls, prefix, "".join(chunks))
+
+
+def render_inline(text: str, marks: List[str]) -> str:
+    escaped = esc(text)
+    for ss in marks:
+        escaped = escaped.replace(esc(ss), "<mark>{}</mark>".format(esc(ss)))
+    return escaped
+
+
+def changed_chars(old_line: str, new_line: str) -> Tuple[Set[int], Set[int]]:
+    old_changed: Set[int] = set()
+    new_changed: Set[int] = set()
+    matcher = difflib.SequenceMatcher(None, old_line, new_line, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            old_changed.update(range(i1, i2))
+            new_changed.update(range(j1, j2))
+    return old_changed, new_changed
+
+
+def render_diff(
+    old_text: str,
+    new_text: str,
+    marks: Optional[List[str]] = None,
+) -> str:
+    # Whole-text unified diff: every line shown, so hunk positions are exact
+    marks = marks or []
+    old_lines, new_lines = old_text.splitlines(), new_text.splitlines()
+    rows = [
+        "<div class='dm'>--- cached</div>",
+        "<div class='dm'>+++ current</div>",
+        "<div class='dh'>@@ -1,{} +1,{} @@{}</div>".format(
+            len(old_lines), len(new_lines),
+            " no text change" if old_lines == new_lines else "",
+        ),
+    ]
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for line in old_lines[i1:i2]:
+                rows.append(render_line("dc", " ", line, set(), marks))
+            continue
+        old_chunk, new_chunk = old_lines[i1:i2], new_lines[j1:j2]
+        removed, added = [], []
+        for old_line, new_line in itertools.zip_longest(old_chunk, new_chunk):
+            if old_line is not None and new_line is not None:
+                old_changed, new_changed = changed_chars(old_line, new_line)
+            else:
+                old_changed, new_changed = set(), set()
+            if old_line is not None:
+                removed.append(render_line("dd", "-", old_line, old_changed, marks))
+            if new_line is not None:
+                added.append(render_line("da", "+", new_line, new_changed, marks))
+        rows += removed + added
+    return "<div class='diff'>{}</div>".format("".join(rows))
+
+
 def write_html(
     output_path: str,
     summary: List[str],
@@ -215,6 +394,17 @@ def write_html(
         ".msg{border:1px solid #ccc;border-radius:8px;padding:12px;margin:12px 0}"
         ".text{white-space:pre-wrap}.label{font-weight:bold}"
         ".err{color:#b00}pre{background:#f4f4f4;padding:8px;overflow-x:auto}"
+        ".diff{font-family:monospace;font-size:13px;white-space:pre-wrap;"
+        "word-break:break-word;border:1px solid #d0d7de;border-radius:6px;"
+        "margin:4px 0 16px;overflow:hidden}"
+        ".diff>div{padding:1px 8px;padding-left:2ch;text-indent:-1ch}"
+        ".dm{color:#57606a;font-weight:bold;background:#f6f8fa}"
+        ".dh{color:#0550ae;background:#ddf4ff}.dc{color:#1f2328}"
+        ".da{color:#116329;background:#e6ffec}.dd{color:#82071e;background:#ffebe9}"
+        ".da .dx{background:#abf2bc}.dd .dx{background:#ffcecb}"
+        "mark{background:#ffd33d;color:inherit}"
+        ".excerpt{font-family:monospace;font-size:13px;color:#57606a;margin:0 0 4px}"
+        ".reason{font-weight:bold}"
         "</style></head><body><h1>Nyan dry run</h1><ul>",
     ]
     parts += ["<li>{}</li>".format(esc(line)) for line in summary]
@@ -242,17 +432,30 @@ def write_html(
     parts.append("<h3>Discarded docs</h3><ul>")
     for reason, count in report.discarded.most_common():
         parts.append("<li>{}: {}</li>".format(esc(reason), count))
-    parts.append("</ul><h3>Newly skipped ({})</h3><ul>".format(
+    parts.append("</ul><h3>Newly skipped ({})</h3>".format(
         len(report.newly_skipped)
     ))
-    for doc, matched in report.newly_skipped:
-        parts.append("<li><a href='{0}'>{0}</a> by {1}</li>".format(
-            esc(doc.url), esc(matched)
-        ))
-    parts.append("</ul><h3>Text changed ({})</h3>".format(len(report.text_changed)))
-    for doc, diff, matched in report.text_changed:
-        parts.append("<p><a href='{0}'>{0}</a> rm: {1}</p><pre>{2}</pre>".format(
-            esc(doc.url), esc(matched), esc(diff)
+    reasons = Counter(item.reason for item in report.newly_skipped)
+    parts.append("<ul>")
+    for reason, count in reasons.most_common():
+        parts.append("<li>{}: {}</li>".format(esc(reason), count))
+    parts.append("</ul>")
+    for item in report.newly_skipped:
+        parts.append(
+            "<p><a href='{0}'>{0}</a> <span class='reason'>{1}</span>{2}</p>".format(
+                esc(item.doc.url), esc(item.reason),
+                " by {}".format(esc(item.matched)) if item.matched else "",
+            )
+        )
+        for text in item.excerpts:
+            parts.append("<p class='excerpt'>removed by cleaning, checked text: "
+                         "{}</p>".format(render_inline(text, item.matched)))
+        parts.append(render_diff(item.old_text, item.new_text, item.matched))
+    parts.append("<h3>Text changed ({})</h3>".format(len(report.text_changed)))
+    for changed in report.text_changed:
+        parts.append("<p><a href='{0}'>{0}</a> rm: {1}</p>{2}".format(
+            esc(changed.doc.url), esc(changed.matched),
+            render_diff(changed.old_text, changed.new_text),
         ))
     parts.append("<h3>Obscene flag flipped ({})</h3><ul>".format(
         len(report.obscene_flipped)
@@ -293,12 +496,14 @@ def main(
     with open(client_config_path) as r:
         client_issues = [i["name"] for i in json.load(r)["issues"]]
 
-    channels = Channels(channels_info_path)
-    # No ImageCache: its init creates an index, which is a write
-    annotator = Annotator(annotator_config_path, channels, image_cache=None)
-    clusterer = Clusterer(clusterer_config_path)
-    ranker = Ranker(ranker_config_path)
-    renderer = Renderer(renderer_config_path, channels)
+    timed = Timings()
+    with timed("load models"):
+        channels = Channels(channels_info_path)
+        # No ImageCache: its init creates an index, which is a write
+        annotator = Annotator(annotator_config_path, channels, image_cache=None)
+        clusterer = Clusterer(clusterer_config_path)
+        ranker = Ranker(ranker_config_path)
+        renderer = Renderer(renderer_config_path, channels)
 
     skipped = [
         c["issue_name"] for c in ranker.config["issues"]
@@ -311,27 +516,36 @@ def main(
         )
 
     current_ts = get_current_ts()
-    docs = read_documents_mongo(
-        mongo_config_path, current_ts, daemon_config["documents_offset"]
-    )
+    with timed("read docs"):
+        docs = read_documents_mongo(
+            mongo_config_path, current_ts, daemon_config["documents_offset"]
+        )
     if not docs:
         logging.warning("No documents in the last %i seconds",
                         daemon_config["documents_offset"])
         return
 
-    final_docs, report = annotate(annotator, docs, mongo_config_path, reannotate)
-
-    posted_clusters = Clusters.load_from_mongo(
-        mongo_config_path, current_ts, daemon_config["clusters_offset"]
+    final_docs, report = annotate(
+        annotator, docs, mongo_config_path, reannotate, timed
     )
-    posted_clusters.update_documents(final_docs)
 
-    new_clusters = clusterer(final_docs) if final_docs else []
-    ranked_clusters = {
-        name: clusters for name, clusters in ranker(new_clusters).items()
-        if name in client_issues and (issue is None or name == issue)
-    }
-    planned = plan_messages(ranked_clusters, posted_clusters, renderer, daemon_config)
+    with timed("read posted clusters"):
+        posted_clusters = Clusters.load_from_mongo(
+            mongo_config_path, current_ts, daemon_config["clusters_offset"]
+        )
+        posted_clusters.update_documents(final_docs)
+
+    with timed("cluster"):
+        new_clusters = clusterer(final_docs) if final_docs else []
+    with timed("rank"):
+        ranked_clusters = {
+            name: clusters for name, clusters in ranker(new_clusters).items()
+            if name in client_issues and (issue is None or name == issue)
+        }
+    with timed("render"):
+        planned = plan_messages(
+            ranked_clusters, posted_clusters, renderer, daemon_config
+        )
 
     labels = Counter(p.label.split()[0] for p in planned)
     summary = [
@@ -363,6 +577,7 @@ def main(
             "Cached docs kept their embeddings and categories, "
             "use --reannotate full to recompute"
         )
+    summary.append("Timings: {}".format(timed.summary()))
     for line in summary:
         print(line)
     for item in planned:
@@ -370,8 +585,9 @@ def main(
         if item.error:
             print("    render failed: {}".format(item.error))
 
-    write_html(output_path, summary, planned, report)
-    print("Report written to {}".format(output_path))
+    with timed("write report"):
+        write_html(output_path, summary, planned, report)
+    print("Report written to {} ({})".format(output_path, timed.summary()))
 
 
 if __name__ == "__main__":

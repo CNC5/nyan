@@ -42,45 +42,42 @@ class Clusterer:
         distances = pairwise_distances(
             embeddings, metric="cosine", force_all_finite=False
         )
-        for i1, doc1 in enumerate(docs):
-            for i2, doc2 in enumerate(docs):
-                if i1 == i2:
-                    continue
-                is_time_fixable_issues = (
-                    doc1.issue not in ntp_issues or doc2.issue not in ntp_issues
-                )
-                if fix_same_channels and doc1.channel_id == doc2.channel_id:
-                    distances[i1, i2] = min(
-                        max_distance, distances[i1, i2] * same_channels_penalty
-                    )
-                    continue
-                max_images_count = max(
-                    len(doc1.embedded_images), len(doc2.embedded_images)
-                )
-                min_images_count = min(
-                    len(doc1.embedded_images), len(doc2.embedded_images)
-                )
-                is_same_image_cluster = image_idx2cluster.get(
-                    i1, -1
-                ) == image_idx2cluster.get(i2, -2)
-                if (
-                    fix_images
-                    and min_images_count >= 1
-                    and max_images_count <= 2
-                    and is_same_image_cluster
-                ):
-                    distances[i1, i2] = max(
-                        min_distance, distances[i1, i2] * (1.0 - image_bonus)
-                    )
-                if fix_time and is_time_fixable_issues:
-                    time_diff = abs(doc1.pub_time - doc2.pub_time)
-                    hours_shifted = (time_diff / 3600) - time_shift_hours
-                    time_penalty = 1.0 + expit(hours_shifted) * (
-                        time_penalty_modifier - 1.0
-                    )
-                    distances[i1, i2] = min(
-                        max_distance, distances[i1, i2] * time_penalty
-                    )
+        # Pairwise adjustments as matrix masks; math in float64 like the scalar
+        # version, rounded to float32 on each store
+        n = len(docs)
+        other = ~np.eye(n, dtype=bool)
+        if fix_same_channels:
+            _, channel_idx = np.unique(
+                [doc.channel_id for doc in docs], return_inverse=True
+            )
+            same_channel = channel_idx[:, None] == channel_idx[None, :]
+            mask = other & same_channel
+            distances[mask] = np.minimum(
+                max_distance, distances[mask].astype(np.float64) * same_channels_penalty
+            )
+            other &= ~same_channel
+        if fix_images:
+            counts = np.array([len(doc.embedded_images) for doc in docs])
+            min_counts = np.minimum(counts[:, None], counts[None, :])
+            max_counts = np.maximum(counts[:, None], counts[None, :])
+            labels1 = np.array([image_idx2cluster.get(i, -1) for i in range(n)])
+            labels2 = np.array([image_idx2cluster.get(i, -2) for i in range(n)])
+            same_image_cluster = labels1[:, None] == labels2[None, :]
+            mask = other & (min_counts >= 1) & (max_counts <= 2) & same_image_cluster
+            distances[mask] = np.maximum(
+                min_distance, distances[mask].astype(np.float64) * (1.0 - image_bonus)
+            )
+        if fix_time:
+            is_ntp = np.array([doc.issue in ntp_issues for doc in docs])
+            is_time_fixable_issues = ~(is_ntp[:, None] & is_ntp[None, :])
+            pub_times = np.array([doc.pub_time for doc in docs], dtype=np.float64)
+            time_diff = np.abs(pub_times[:, None] - pub_times[None, :])
+            hours_shifted = (time_diff / 3600) - time_shift_hours
+            time_penalty = 1.0 + expit(hours_shifted) * (time_penalty_modifier - 1.0)
+            mask = other & is_time_fixable_issues
+            distances[mask] = np.minimum(
+                max_distance, distances[mask].astype(np.float64) * time_penalty[mask]
+            )
 
         clustering = AgglomerativeClustering(**self.config["clustering"])
 

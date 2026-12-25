@@ -135,3 +135,6 @@ dmypy.json
 cluster
 
 openai.key
+
+# Dry run reports
+out/
