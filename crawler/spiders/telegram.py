@@ -60,7 +60,11 @@ class TelegramSpider(scrapy.Spider):
         with open("configs/mongo_config.json") as r:
             config = json.load(r)
         self.mongo_client = MongoClient(**config["client"])
-        state_collection_name = config.get("crawler_state_collection_name", "crawler_state")
+        # Overrides let speculative crawls (dry run candidates) stay out of the live collections
+        state_collection_name = kwargs.pop("state_collection", None) or config.get(
+            "crawler_state_collection_name", "crawler_state"
+        )
+        self.documents_collection_name = kwargs.pop("documents_collection", None)
         self.state_collection = self.mongo_client[config["database_name"]][state_collection_name]
         self.fetch_times = {doc["_id"]: doc["last_fetch_time"] for doc in self.state_collection.find()}
 

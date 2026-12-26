@@ -45,6 +45,14 @@ cd nyan
 docker compose up -d
 ```
 
+## Load limits
+
+Every `nyan` process (daemon, dry run, discovery, preloader) applies load limits on startup, before numpy/torch load:
+- `NYAN_THREADS` caps the OpenMP/BLAS/tokenizer threads used by embedding, classification and clustering. The default is half the available CPUs (CPU affinity and cgroup quota, e.g. a kubernetes CPU limit); `0` disables the cap.
+- `NYAN_PRIORITY` sets CPU and IO priority: `idle` (default: `SCHED_IDLE`, nice 19 and the idle IO class, so it only uses CPU and disk nothing else wants), `low` (nice 19, lowest best-effort IO) or `normal`.
+
+Set them in `.env` (see `.env.example`). On a busy host, `idle` can delay the daemon's posts; use `low` if that matters.
+
 ## Dry run
 
 To check config changes (e.g. filter rules in `configs/annotator_config.json`) against the current Mongo state without posting anything or writing to Mongo:
@@ -54,6 +62,26 @@ docker compose run --rm -v "$PWD/out:/out" core python3 -m nyan.dry_run --mongo-
 Or use `make dry-run`, which runs the same check and copies the report to `out/dry_run.html` (override with `DRY_RUN_OUT=...`; pass `REANNOTATE=full` or extra flags via `DRY_RUN_ARGS="--issue main"`).
 It prints a summary and writes an HTML report with the messages that would be posted (labelled NEW or UPDATE), and a filter report: docs newly skipped, text diffs against cached annotations, and the number of docs each `rm_substrings`/`skip_substrings` rule matched.
 By default cached docs only get their text steps re-run; pass `--reannotate full` to recompute embeddings and categories too.
+
+To see what candidate channels from `make discover-channels` would change, pass its JSON:
+```
+make dry-run DISCOVERY=out/discover_channels.json
+```
+It lists the candidates and asks which to add (`1 3 5`, `2-4`, names, `all`, or Enter for none); `ADD="1 3"` or `ADD=all` skips the prompt.
+Picked channels are crawled with the crawler's spider and throttling settings into the separate `candidate_documents` / `candidate_crawler_state` collections, which the daemon never reads, and are added to the replay as if they were in `channels.json`.
+Messages that include candidate docs are labelled `+candidates: ...`, and the summary shows per candidate how many docs were fetched, survived filtering and made it into messages.
+Groups come from each candidate's `entry` in the JSON; edit them there first, otherwise the `TODO` placeholder falls back to `default_groups`.
+The core image needs a rebuild (`docker compose build core`) to include the crawler code.
+
+## Channel discovery
+
+To find public channels that tracked channels forward from, reply to or link to, but that are not in `channels.json` yet:
+```
+make discover-channels
+```
+It reads raw documents from Mongo (read-only), ranks candidates by the number of distinct tracked channels referencing them, checks that each has a web preview at `t.me/s/<name>` (required by the crawler), and writes `out/discover_channels.html` with a ready-to-paste `channels.json` snippet, plus `out/discover_channels.json` for trying candidates in `make dry-run` (see above).
+The local `channels.json` is mounted into the container, so channels you just added drop out of the list without a rebuild.
+Defaults are the last 168 hours and at least 2 sources; override via `DISCOVER_ARGS="--hours 24 --min-sources 1 --limit 50 --no-check-preview"` (report location via `DISCOVER_OUT=...`).
 
 ## Kubernetes setup
 

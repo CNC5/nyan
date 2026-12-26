@@ -26,6 +26,15 @@ def get_documents_collection(mongo_config_path: str) -> Collection[Dict[str, Any
     return database[documents_collection_name]
 
 
+def get_candidate_documents_collection(
+    mongo_config_path: str,
+) -> Collection[Dict[str, Any]]:
+    mongo_config = read_config(mongo_config_path)
+    database = get_database(mongo_config)
+    name = mongo_config.get("candidate_documents_collection_name", "candidate_documents")
+    return database[name]
+
+
 def get_annotated_documents_collection(
     mongo_config_path: str,
 ) -> Collection[Dict[str, Any]]:

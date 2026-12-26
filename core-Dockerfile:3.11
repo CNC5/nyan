@@ -50,7 +50,7 @@ RUN pip install -r requirements.txt
 USER $NYAN_UID:$NYAN_GID
 
 # Fetch models: this layer is only rebuilt when requirements or annotator config change
-COPY --chown=nyan:nyan nyan/__init__.py nyan/preloader.py nyan/
+COPY --chown=nyan:nyan nyan/__init__.py nyan/limits.py nyan/preloader.py nyan/
 COPY --chown=nyan:nyan configs/annotator_config.json configs/
 RUN python3 -m nyan.preloader --annotator-config-path $ANNOTATOR_CONFIG_PATH
 ENV HF_HUB_OFFLINE=1
@@ -59,6 +59,8 @@ COPY --chown=nyan:nyan LICENSE channels.json ./
 COPY --chown=nyan:nyan configs configs
 COPY --chown=nyan:nyan nyan nyan
 COPY --chown=nyan:nyan scripts scripts
+# Dry run crawls candidate channels with the crawler's spider and settings
+COPY --chown=nyan:nyan crawler crawler
 
 # Default command
 CMD ["sh", "-c", "\

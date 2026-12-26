@@ -5,7 +5,11 @@ from datetime import datetime
 
 from tqdm import tqdm
 
-from nyan.mongo import get_documents_collection, get_annotated_documents_collection
+from nyan.mongo import (
+    get_documents_collection,
+    get_annotated_documents_collection,
+    get_candidate_documents_collection,
+)
 from nyan.util import Serializable
 
 
@@ -96,6 +100,17 @@ def read_documents_mongo(
 ) -> List[Document]:
     collection = get_documents_collection(mongo_config_path)
     docs = list(collection.find({"pub_time": {"$gte": current_ts - offset}}))
+    return [Document.fromdict(doc) for doc in docs]
+
+
+def read_candidate_documents_mongo(
+    mongo_config_path: str, current_ts: int, offset: int, channel_ids: Sequence[str]
+) -> List[Document]:
+    collection = get_candidate_documents_collection(mongo_config_path)
+    docs = list(collection.find({
+        "pub_time": {"$gte": current_ts - offset},
+        "channel_id": {"$in": list(channel_ids)},
+    }))
     return [Document.fromdict(doc) for doc in docs]
 
 

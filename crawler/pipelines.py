@@ -21,7 +21,9 @@ class MongoPipeline:
             config = json.load(r)
         self.client = MongoClient(**config["client"])
         database_name = config["database_name"]
-        documents_collection_name = config["documents_collection_name"]
+        documents_collection_name = (
+            getattr(spider, "documents_collection_name", None) or config["documents_collection_name"]
+        )
         self.collection = self.client[database_name][documents_collection_name]
 
     def process_item(self, item, spider):

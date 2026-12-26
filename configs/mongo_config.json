@@ -7,5 +7,7 @@
     "documents_collection_name": "documents",
     "annotated_documents_collection_name": "annotated_documents",
     "clusters_collection_name": "clusters",
-    "crawler_state_collection_name": "crawler_state"
+    "crawler_state_collection_name": "crawler_state",
+    "candidate_documents_collection_name": "candidate_documents",
+    "candidate_crawler_state_collection_name": "candidate_crawler_state"
 }

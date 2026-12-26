@@ -1,5 +1,7 @@
+import copy
 import json
-from typing import Dict, Optional, Iterator, Tuple
+import logging
+from typing import Any, Dict, Optional, Iterator, Tuple
 from dataclasses import dataclass
 
 from nyan.util import Serializable
@@ -23,23 +25,38 @@ class Channels:
 
         with open(path) as r:
             config = json.load(r)
-        emojis = config["emojis"]
-        colors = config["colors"]
-        default_groups = config["default_groups"]
+        self.emojis: Dict[str, str] = config["emojis"]
+        self.colors: Dict[str, str] = config["colors"]
+        self.default_groups: Dict[str, str] = config["default_groups"]
         for channel in config["channels"]:
-            channel = Channel.fromdict(channel)
-            assert channel.groups
-            assert channel.issue
-            for issue, group in default_groups.items():
-                if issue not in channel.groups:
-                    channel.groups[issue] = group
-            channel.emojis = {
-                issue: emojis[group] for issue, group in channel.groups.items()
-            }
-            channel.colors = {
-                issue: colors[group] for issue, group in channel.groups.items()
-            }
-            self.add(channel)
+            self.add_from_dict(channel)
+
+    def add_from_dict(
+        self, channel_dict: Dict[str, Any], allow_unknown_groups: bool = False
+    ) -> Channel:
+        channel = Channel.fromdict(copy.deepcopy(channel_dict))
+        assert channel.groups
+        assert channel.issue
+        for issue, group in self.default_groups.items():
+            if issue not in channel.groups:
+                channel.groups[issue] = group
+        if allow_unknown_groups:
+            # Unset groups in speculative entries, e.g. "TODO" from discovery
+            for issue, group in list(channel.groups.items()):
+                if group not in self.emojis and issue in self.default_groups:
+                    logging.warning(
+                        "Unknown group %s of %s in issue %s, using %s",
+                        group, channel.name, issue, self.default_groups[issue]
+                    )
+                    channel.groups[issue] = self.default_groups[issue]
+        channel.emojis = {
+            issue: self.emojis[group] for issue, group in channel.groups.items()
+        }
+        channel.colors = {
+            issue: self.colors[group] for issue, group in channel.groups.items()
+        }
+        self.add(channel)
+        return channel
 
     def add(self, channel: Channel) -> None:
         self.channels[channel.name] = channel

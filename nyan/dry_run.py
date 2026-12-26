@@ -7,6 +7,11 @@ sending them. Nothing is written to Mongo and Telegram is never contacted.
 
 For a hard guarantee, point --mongo-config-path at a config with a read-only
 Mongo user.
+
+With --discovery-path, picked candidates from a discover_channels JSON are
+crawled with the crawler's spider and settings into the separate candidate
+collections (the only Mongo writes), then added to the replay as if they were
+in channels.json. The daemon never reads those collections.
 """
 
 import argparse
@@ -16,8 +21,11 @@ import html
 import itertools
 import json
 import logging
+import math
 import os
+import re
 import sys
+import tempfile
 import time
 from collections import Counter
 from contextlib import contextmanager
@@ -34,7 +42,9 @@ from nyan.document import (
     Document,
     read_documents_mongo,
     read_annotated_documents_mongo,
+    read_candidate_documents_mongo,
 )
+from nyan.mongo import read_config
 from nyan.ranker import Ranker
 from nyan.renderer import Renderer
 from nyan.text import TextProcessor
@@ -295,6 +305,100 @@ def plan_messages(
     return planned
 
 
+def load_candidates(discovery_path: str) -> List[Dict[str, Any]]:
+    with open(discovery_path) as r:
+        candidates: List[Dict[str, Any]] = json.load(r)["candidates"]
+    return candidates
+
+
+def parse_selection(
+    line: str, candidates: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    by_name = {c["name"]: c for c in candidates}
+    picked: Dict[str, Dict[str, Any]] = dict()
+    for token in re.split(r"[\s,]+", line.strip()):
+        if not token:
+            continue
+        if token == "all":
+            for c in candidates:
+                if c.get("has_preview") is not False:
+                    picked[c["name"]] = c
+        elif re.fullmatch(r"\d+(-\d+)?", token):
+            start, _, end = token.partition("-")
+            for i in range(int(start), int(end or start) + 1):
+                if not 1 <= i <= len(candidates):
+                    raise ValueError("no candidate #{}".format(i))
+                picked[candidates[i - 1]["name"]] = candidates[i - 1]
+        elif token.lower() in by_name:
+            picked[token.lower()] = by_name[token.lower()]
+        else:
+            raise ValueError("unknown candidate {}".format(token))
+    result = []
+    for c in picked.values():
+        if c.get("has_preview") is False:
+            logging.warning("Skip %s: no web preview, the crawler cannot read it", c["name"])
+            continue
+        result.append(c)
+    return result
+
+
+def pick_candidates(
+    candidates: List[Dict[str, Any]], add: Optional[str]
+) -> List[Dict[str, Any]]:
+    if add is not None:
+        return parse_selection(add, candidates)
+    if not sys.stdin.isatty():
+        logging.warning("No --add and no terminal to ask, adding no candidates")
+        return []
+    preview_marks = {True: "+", False: "-", None: "?"}
+    print("  #  P  src  name / title / subscribers")
+    for i, c in enumerate(candidates, start=1):
+        print("{:3d}  {}  {:3d}  {}  {}  {}".format(
+            i, preview_marks[c.get("has_preview")], len(c["sources"]),
+            c["name"], c.get("title", ""), c.get("subscribers", ""),
+        ))
+    while True:
+        line = input("Add (e.g. 1 3 5, 2-4, names, all; Enter for none): ")
+        try:
+            return parse_selection(line, candidates)
+        except ValueError as e:
+            print(e)
+
+
+def crawl_candidates(
+    entries: List[Dict[str, Any]], hours: int, mongo_config_path: str
+) -> None:
+    # Imported here: plain dry runs need neither scrapy nor the crawler code
+    from scrapy.crawler import CrawlerProcess
+    from scrapy.settings import Settings
+    from crawler.spiders.telegram import TelegramSpider
+
+    config = read_config(mongo_config_path)
+    settings = Settings()
+    # Same throttling, robots.txt handling and user agent as the live crawler
+    settings.setmodule("crawler.settings")
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as w:
+        json.dump({"channels": entries}, w, ensure_ascii=False)
+        channels_file = w.name
+    try:
+        process = CrawlerProcess(settings, install_root_handler=False)
+        # The spider and pipeline read configs/mongo_config.json themselves
+        process.crawl(
+            TelegramSpider,
+            channels_file=channels_file,
+            hours=hours,
+            documents_collection=config.get(
+                "candidate_documents_collection_name", "candidate_documents"
+            ),
+            state_collection=config.get(
+                "candidate_crawler_state_collection_name", "candidate_crawler_state"
+            ),
+        )
+        process.start()
+    finally:
+        os.remove(channels_file)
+
+
 def esc(text: Any) -> str:
     return html.escape(str(text))
 
@@ -489,6 +593,8 @@ def main(
     output_path: str,
     reannotate: str,
     issue: Optional[str],
+    discovery_path: Optional[str],
+    add: Optional[str],
 ) -> None:
     assert os.path.exists(mongo_config_path)
     with open(daemon_config_path) as r:
@@ -497,8 +603,20 @@ def main(
         client_issues = [i["name"] for i in json.load(r)["issues"]]
 
     timed = Timings()
+    picked: List[Dict[str, Any]] = []
+    if discovery_path:
+        picked = pick_candidates(load_candidates(discovery_path), add)
+        logging.info("Candidates: %s", ", ".join(c["name"] for c in picked) or "none")
+    candidate_names = [c["name"] for c in picked]
+    if picked:
+        hours = math.ceil(daemon_config["documents_offset"] / 3600)
+        with timed("crawl candidates"):
+            crawl_candidates([c["entry"] for c in picked], hours, mongo_config_path)
+
     with timed("load models"):
         channels = Channels(channels_info_path)
+        for c in picked:
+            channels.add_from_dict(c["entry"], allow_unknown_groups=True)
         # No ImageCache: its init creates an index, which is a write
         annotator = Annotator(annotator_config_path, channels, image_cache=None)
         clusterer = Clusterer(clusterer_config_path)
@@ -520,6 +638,13 @@ def main(
         docs = read_documents_mongo(
             mongo_config_path, current_ts, daemon_config["documents_offset"]
         )
+        candidate_docs = []
+        if candidate_names:
+            candidate_docs = read_candidate_documents_mongo(
+                mongo_config_path, current_ts, daemon_config["documents_offset"],
+                candidate_names,
+            )
+            docs += candidate_docs
     if not docs:
         logging.warning("No documents in the last %i seconds",
                         daemon_config["documents_offset"])
@@ -547,6 +672,18 @@ def main(
             ranked_clusters, posted_clusters, renderer, daemon_config
         )
 
+    candidate_set = set(candidate_names)
+    candidate_only_new = 0
+    for item in planned:
+        added = sorted({d.channel_id for d in item.cluster.docs} & candidate_set)
+        if not added:
+            continue
+        if item.label == "NEW" and all(
+            d.channel_id in candidate_set for d in item.cluster.docs
+        ):
+            candidate_only_new += 1
+        item.label += " +candidates: {}".format(", ".join(added))
+
     labels = Counter(p.label.split()[0] for p in planned)
     summary = [
         "{} docs read, {} after filtering".format(len(docs), len(final_docs)),
@@ -572,6 +709,22 @@ def main(
             sum(1 for v in report.skip_counts.values() if v == 0),
         ),
     ]
+    if candidate_names:
+        fetched = Counter(d.channel_id for d in candidate_docs)
+        kept = Counter(d.channel_id for d in final_docs)
+        posted = Counter(
+            d.channel_id for item in planned for d in item.cluster.docs
+        )
+        summary.append(
+            "Candidates: {} messages made only of candidate docs".format(
+                candidate_only_new
+            )
+        )
+        for name in candidate_names:
+            summary.append(
+                "Candidate {}: {} docs fetched, {} after filtering, "
+                "{} in messages".format(name, fetched[name], kept[name], posted[name])
+            )
     if reannotate == "text":
         summary.append(
             "Cached docs kept their embeddings and categories, "
@@ -617,6 +770,11 @@ if __name__ == "__main__":
         "--reannotate", type=str, choices=("text", "full"), default="text"
     )
     parser.add_argument("--issue", type=str, default=None)
+    parser.add_argument("--discovery-path", type=str, default=None)
+    parser.add_argument(
+        "--add", type=str, default=None,
+        help="candidates to add, e.g. '1 3', '2-4', names or 'all'; asks if omitted",
+    )
     args = parser.parse_args()
     debug = os.getenv("DEBUG")
     logging.basicConfig(stream=sys.stderr,
