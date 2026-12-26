@@ -15,10 +15,12 @@ in channels.json. The daemon never reads those collections.
 """
 
 import argparse
+import contextlib
 import copy
 import ctypes
 import difflib
 import gc
+import importlib
 import itertools
 import json
 import logging
@@ -231,9 +233,9 @@ def annotate(
         if doc.url not in annotated_urls:
             report.discarded["empty text (skipped)"] += 1
     for doc in annotated_docs:
-        reason = discard_reason(doc)
-        if reason:
-            report.discarded[reason] += 1
+        discarded = discard_reason(doc)
+        if discarded:
+            report.discarded[discarded] += 1
 
     with timed("postprocess"):
         final_docs = annotator.postprocess(annotated_docs)
@@ -293,11 +295,9 @@ def release_memory(annotator: Annotator) -> None:
     """Free the embedder and CLIP before clustering, so peaks do not add up."""
     annotator.release_models()
     gc.collect()
-    try:
-        # Hand freed heap pages back to the OS, glibc only
+    # Hand freed heap pages back to the OS, glibc only
+    with contextlib.suppress(OSError, AttributeError):
         ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except (OSError, AttributeError):
-        pass
 
 
 def peak_rss_mb() -> float:
@@ -368,22 +368,23 @@ def pick_candidates(
 def crawl_candidates(
     entries: List[Dict[str, Any]], hours: int, mongo_config_path: str
 ) -> None:
-    # Imported here: plain dry runs need neither scrapy nor the crawler code
-    from scrapy.crawler import CrawlerProcess
-    from scrapy.settings import Settings
-    from crawler.spiders.telegram import TelegramSpider
+    # Imported here: plain dry runs need neither scrapy nor the crawler code.
+    # Via importlib so mypy does not pull the untyped crawler into its strict check
+    scrapy_crawler = importlib.import_module("scrapy.crawler")
+    scrapy_settings = importlib.import_module("scrapy.settings")
+    telegram_spider = importlib.import_module("crawler.spiders.telegram")
 
     config = read_config(mongo_config_path)
-    settings = Settings()
+    settings = scrapy_settings.Settings()
     # Same throttling, robots.txt handling and user agent as the live crawler
     settings.setmodule("crawler.settings")
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as w:
         json.dump({"channels": entries}, w, ensure_ascii=False)
         channels_file = w.name
     try:
-        process = CrawlerProcess(settings, install_root_handler=False)
+        process = scrapy_crawler.CrawlerProcess(settings, install_root_handler=False)
         process.crawl(
-            TelegramSpider,
+            telegram_spider.TelegramSpider,
             channels_file=channels_file,
             mongo_config_path=mongo_config_path,
             hours=hours,
@@ -506,9 +507,9 @@ def write_html(
         ".excerpt{font-family:monospace;font-size:13px;color:#57606a;margin:0 0 4px}"
         ".reason{font-weight:bold}"
         "</style></head><body><h1>Nyan dry run</h1><ul>",
+        *["<li>{}</li>".format(esc(line)) for line in summary],
+        "</ul><h2>Messages</h2>",
     ]
-    parts += ["<li>{}</li>".format(esc(line)) for line in summary]
-    parts.append("</ul><h2>Messages</h2>")
     for item in planned:
         parts.append("<div class='msg'><div class='label'>[{}] {}</div>".format(
             esc(item.issue), esc(item.label)
@@ -540,17 +541,17 @@ def write_html(
     for reason, count in reasons.most_common():
         parts.append("<li>{}: {}</li>".format(esc(reason), count))
     parts.append("</ul>")
-    for item in report.newly_skipped:
+    for skipped in report.newly_skipped:
         parts.append(
             "<p><a href='{0}'>{0}</a> <span class='reason'>{1}</span>{2}</p>".format(
-                esc(item.doc.url), esc(item.reason),
-                " by {}".format(esc(item.matched)) if item.matched else "",
+                esc(skipped.doc.url), esc(skipped.reason),
+                " by {}".format(esc(skipped.matched)) if skipped.matched else "",
             )
         )
-        for text in item.excerpts:
+        for text in skipped.excerpts:
             parts.append("<p class='excerpt'>removed by cleaning, checked text: "
-                         "{}</p>".format(render_inline(text, item.matched)))
-        parts.append(render_diff(item.old_text, item.new_text, item.matched))
+                         "{}</p>".format(render_inline(text, skipped.matched)))
+        parts.append(render_diff(skipped.old_text, skipped.new_text, skipped.matched))
     parts.append("<h3>Text changed ({})</h3>".format(len(report.text_changed)))
     for changed in report.text_changed:
         parts.append("<p><a href='{0}'>{0}</a> rm: {1}</p>{2}".format(

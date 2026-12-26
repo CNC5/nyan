@@ -172,7 +172,9 @@ class Annotator:
     def calc_embeddings(self, docs: List[Document]) -> List[Document]:
         ready_docs = [d for d in docs if d.patched_text is not None]
         texts = [d.patched_text for d in ready_docs if d.patched_text is not None]
-        embeddings = self.embedder(texts)
+        embedder = self.embedder
+        assert embedder is not None
+        embeddings = embedder(texts)
         for d, embedding in zip(ready_docs, embeddings):
             d.embedding = embedding.numpy().tolist()
         return ready_docs

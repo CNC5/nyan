@@ -17,7 +17,7 @@ import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Counter as CounterT
 
 import httpx
 
@@ -36,7 +36,7 @@ MAX_EXAMPLES = 5
 class Candidate:
     name: str
     sources: Set[str] = field(default_factory=set)
-    kinds: Counter = field(default_factory=Counter)
+    kinds: CounterT[str] = field(default_factory=Counter)
     examples: List[str] = field(default_factory=list)
     has_preview: Optional[bool] = None
     title: str = ""
@@ -139,12 +139,10 @@ def write_html(output_path: str, summary: List[str], candidates: List[Candidate]
         "th{background:#f6f8fa}.yes{color:#116329}.no{color:#82071e}.err{color:#b00}"
         "pre{background:#f4f4f4;padding:8px;overflow-x:auto}.src{color:#57606a;font-size:12px}"
         "</style></head><body><h1>Nyan channel discovery</h1><ul>",
-    ]
-    parts += ["<li>{}</li>".format(esc(line)) for line in summary]
-    parts.append(
+        *["<li>{}</li>".format(esc(line)) for line in summary],
         "</ul><h2>Candidates</h2><table><tr><th>#</th><th>Channel</th><th>Title</th>"
-        "<th>Subscribers</th><th>Preview</th><th>Sources</th><th>Mentions</th><th>Examples</th></tr>"
-    )
+        "<th>Subscribers</th><th>Preview</th><th>Sources</th><th>Mentions</th><th>Examples</th></tr>",
+    ]
     for rank, candidate in enumerate(candidates, start=1):
         url = PREVIEW_URL_TEMPLATE.format(candidate.name)
         if candidate.error:
