@@ -8,6 +8,8 @@ services:
     volumes:
       - ./mongo:/data/db
   core:
+    # Shared with the tools service, so building either updates both
+    image: nyan-core
     build:
       context: .
       dockerfile: core-Dockerfile:3.11
@@ -23,6 +25,16 @@ services:
     #         - driver: nvidia
     #           device_ids: ["0"]  # pin to a GPU index or UUID from nvidia-smi -L
     #           capabilities: [gpu]
+  # One-off tools such as make dry-run; never started by `docker compose up`.
+  # The memory cap keeps an out-of-memory kill inside this container instead of
+  # the kernel picking a victim among the host's workloads
+  tools:
+    extends:
+      service: core
+    restart: "no"
+    mem_limit: ${TOOLS_MEMORY:-3g}
+    memswap_limit: ${TOOLS_MEMORY:-3g}
+    profiles: ["tools"]
   crawler:
     build:
       context: .

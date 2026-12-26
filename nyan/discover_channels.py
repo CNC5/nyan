@@ -22,9 +22,8 @@ from typing import Dict, List, Optional, Set
 import httpx
 
 from nyan.channels import Channels
-from nyan.dry_run import Timings, esc
 from nyan.mongo import get_documents_collection
-from nyan.util import get_current_ts
+from nyan.util import Timings, esc, get_current_ts
 
 
 CHANNEL_RE = re.compile(r"t\.me/(?:s/)?([A-Za-z0-9_]{4,32})(?![A-Za-z0-9_])", re.IGNORECASE)

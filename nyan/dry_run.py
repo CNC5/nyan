@@ -16,22 +16,22 @@ in channels.json. The daemon never reads those collections.
 
 import argparse
 import copy
+import ctypes
 import difflib
-import html
+import gc
 import itertools
 import json
 import logging
 import math
 import os
 import re
+import resource
 import sys
 import tempfile
-import time
 from collections import Counter
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import (
-    Dict, Any, Iterator, List, Optional, Set, Tuple, Counter as CounterT
+    Dict, Any, List, Optional, Set, Tuple, Counter as CounterT
 )
 
 from nyan.annotator import Annotator
@@ -48,23 +48,7 @@ from nyan.mongo import read_config
 from nyan.ranker import Ranker
 from nyan.renderer import Renderer
 from nyan.text import TextProcessor
-from nyan.util import get_current_ts
-
-
-class Timings:
-    def __init__(self) -> None:
-        self.steps: List[Tuple[str, float]] = []
-
-    @contextmanager
-    def __call__(self, name: str) -> Iterator[None]:
-        start = time.monotonic()
-        yield
-        elapsed = time.monotonic() - start
-        self.steps.append((name, elapsed))
-        logging.info("%s took %.1fs", name, elapsed)
-
-    def summary(self) -> str:
-        return ", ".join("{}={:.1f}s".format(n, t) for n, t in self.steps)
+from nyan.util import Timings, esc, get_current_ts
 
 
 @dataclass
@@ -261,9 +245,9 @@ def plan_messages(
     posted_clusters: Clusters,
     renderer: Renderer,
     daemon_config: Dict[str, Any],
+    current_ts: int,
 ) -> List[PlannedMessage]:
     # Mirrors Daemon.send_cluster, mutating only the in-memory posted clusters
-    current_ts = get_current_ts()
     planned = []
     for issue, clusters in ranked_clusters.items():
         for cluster in clusters:
@@ -303,6 +287,22 @@ def plan_messages(
                 item.error = "{}: {}".format(type(e).__name__, e)
             planned.append(item)
     return planned
+
+
+def release_memory(annotator: Annotator) -> None:
+    """Free the embedder and CLIP before clustering, so peaks do not add up."""
+    annotator.release_models()
+    gc.collect()
+    try:
+        # Hand freed heap pages back to the OS, glibc only
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def peak_rss_mb() -> float:
+    # ru_maxrss is in KiB on Linux
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
 def load_candidates(discovery_path: str) -> List[Dict[str, Any]]:
@@ -382,10 +382,10 @@ def crawl_candidates(
         channels_file = w.name
     try:
         process = CrawlerProcess(settings, install_root_handler=False)
-        # The spider and pipeline read configs/mongo_config.json themselves
         process.crawl(
             TelegramSpider,
             channels_file=channels_file,
+            mongo_config_path=mongo_config_path,
             hours=hours,
             documents_collection=config.get(
                 "candidate_documents_collection_name", "candidate_documents"
@@ -397,10 +397,6 @@ def crawl_candidates(
         process.start()
     finally:
         os.remove(channels_file)
-
-
-def esc(text: Any) -> str:
-    return html.escape(str(text))
 
 
 def render_line(
@@ -595,6 +591,7 @@ def main(
     issue: Optional[str],
     discovery_path: Optional[str],
     add: Optional[str],
+    current_ts: Optional[int],
 ) -> None:
     assert os.path.exists(mongo_config_path)
     with open(daemon_config_path) as r:
@@ -617,8 +614,11 @@ def main(
         channels = Channels(channels_info_path)
         for c in picked:
             channels.add_from_dict(c["entry"], allow_unknown_groups=True)
-        # No ImageCache: its init creates an index, which is a write
-        annotator = Annotator(annotator_config_path, channels, image_cache=None)
+        # No ImageCache: its init creates an index, which is a write.
+        # Models load only if some doc needs full annotation
+        annotator = Annotator(
+            annotator_config_path, channels, image_cache=None, lazy_models=True
+        )
         clusterer = Clusterer(clusterer_config_path)
         ranker = Ranker(ranker_config_path)
         renderer = Renderer(renderer_config_path, channels)
@@ -633,7 +633,8 @@ def main(
             ", ".join(skipped)
         )
 
-    current_ts = get_current_ts()
+    if current_ts is None:
+        current_ts = get_current_ts()
     with timed("read docs"):
         docs = read_documents_mongo(
             mongo_config_path, current_ts, daemon_config["documents_offset"]
@@ -653,6 +654,8 @@ def main(
     final_docs, report = annotate(
         annotator, docs, mongo_config_path, reannotate, timed
     )
+    logging.info("Peak memory after annotation: %.0f MB", peak_rss_mb())
+    release_memory(annotator)
 
     with timed("read posted clusters"):
         posted_clusters = Clusters.load_from_mongo(
@@ -669,7 +672,7 @@ def main(
         }
     with timed("render"):
         planned = plan_messages(
-            ranked_clusters, posted_clusters, renderer, daemon_config
+            ranked_clusters, posted_clusters, renderer, daemon_config, current_ts
         )
 
     candidate_set = set(candidate_names)
@@ -731,6 +734,7 @@ def main(
             "use --reannotate full to recompute"
         )
     summary.append("Timings: {}".format(timed.summary()))
+    summary.append("Peak memory: {:.0f} MB".format(peak_rss_mb()))
     for line in summary:
         print(line)
     for item in planned:
@@ -774,6 +778,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--add", type=str, default=None,
         help="candidates to add, e.g. '1 3', '2-4', names or 'all'; asks if omitted",
+    )
+    parser.add_argument(
+        "--current-ts", type=int, default=None,
+        help="replay as of this unix time, e.g. when a snapshot was taken",
     )
     args = parser.parse_args()
     debug = os.getenv("DEBUG")

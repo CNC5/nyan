@@ -1,12 +1,13 @@
 import os
+import html
 import json
+import logging
 import random
-from typing import TypeVar, List, Any, Iterable, Dict, Type
+import time
+from contextlib import contextmanager
+from typing import TypeVar, List, Any, Iterable, Iterator, Dict, Tuple, Type
 from datetime import datetime, timezone, timedelta
 from dataclasses import dataclass, asdict, fields
-
-import numpy as np
-import torch
 
 
 def read_jsonl(file_path: str, sample_rate: float = 1.0) -> Iterable[Dict[str, Any]]:
@@ -59,6 +60,10 @@ class Serializable:
 
 
 def set_random_seed(seed: int) -> None:
+    # Imported here so tools that never touch models (e.g. discovery) stay light
+    import numpy as np
+    import torch
+
     random.seed(seed)
     np.random.seed(seed)
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:2"
@@ -78,3 +83,23 @@ def gen_batch(records: List[Any], batch_size: int) -> Iterable[List[Any]]:
         batch = records[batch_start:batch_end]
         batch_start = batch_end
         yield batch
+
+
+class Timings:
+    def __init__(self) -> None:
+        self.steps: List[Tuple[str, float]] = []
+
+    @contextmanager
+    def __call__(self, name: str) -> Iterator[None]:
+        start = time.monotonic()
+        yield
+        elapsed = time.monotonic() - start
+        self.steps.append((name, elapsed))
+        logging.info("%s took %.1fs", name, elapsed)
+
+    def summary(self) -> str:
+        return ", ".join("{}={:.1f}s".format(n, t) for n, t in self.steps)
+
+
+def esc(text: Any) -> str:
+    return html.escape(str(text))

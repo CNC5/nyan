@@ -57,7 +57,9 @@ class TelegramSpider(scrapy.Spider):
             self.channels = json.load(r)["channels"]
             self.channels = {ch["name"]: ch for ch in self.channels}
 
-        with open("configs/mongo_config.json") as r:
+        # The dry run passes its own config, e.g. one pointing at a snapshot database
+        self.mongo_config_path = kwargs.pop("mongo_config_path", "configs/mongo_config.json")
+        with open(self.mongo_config_path) as r:
             config = json.load(r)
         self.mongo_client = MongoClient(**config["client"])
         # Overrides let speculative crawls (dry run candidates) stay out of the live collections

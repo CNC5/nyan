@@ -1,6 +1,6 @@
 import json
 import re
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
 from tqdm import tqdm
@@ -22,20 +22,26 @@ class Annotator:
         config_path: str,
         channels: Channels,
         image_cache: Optional[ImageCache] = None,
+        lazy_models: bool = False,
     ):
         assert isinstance(channels, Channels), "Wrong channels argument in Annotator"
         with open(config_path) as r:
             config = json.load(r)
 
-        self.embedder = Embedder(**config["embedder"])
+        # Embedder and CLIP are the large models; lazy_models defers loading
+        # them to first use, and release_models() frees them again
+        self._embedder_config: Optional[Dict[str, Any]] = config["embedder"]
+        self._embedder: Optional[Embedder] = None
+        self._image_processor_config: Optional[Dict[str, Any]] = config.get(
+            "image_processor"
+        )
+        self._image_processor: Optional[ImageProcessor] = None
+        self.image_cache = image_cache
+        if not lazy_models:
+            _ = self.embedder, self.image_processor
+
         self.text_processor = TextProcessor(config["text_processor"])
         self.tokenizer = Tokenizer(**config.get("tokenizer", {}))
-
-        self.image_processor = None
-        if "image_processor" in config:
-            self.image_processor = ImageProcessor(
-                config["image_processor"], image_cache=image_cache
-            )
 
         self.lang_detector = None
         if "lang_detector" in config:
@@ -46,6 +52,38 @@ class Annotator:
             self.cat_detector = ClassifierHead(config["cat_detector"])
 
         self.channels = channels
+
+    @property
+    def embedder(self) -> Optional[Embedder]:
+        if self._embedder is None and self._embedder_config is not None:
+            self._embedder = Embedder(**self._embedder_config)
+        return self._embedder
+
+    @embedder.setter
+    def embedder(self, embedder: Optional[Embedder]) -> None:
+        # Setting None disables embeddings for good
+        if embedder is None:
+            self._embedder_config = None
+        self._embedder = embedder
+
+    @property
+    def image_processor(self) -> Optional[ImageProcessor]:
+        if self._image_processor is None and self._image_processor_config is not None:
+            self._image_processor = ImageProcessor(
+                self._image_processor_config, image_cache=self.image_cache
+            )
+        return self._image_processor
+
+    @image_processor.setter
+    def image_processor(self, image_processor: Optional[ImageProcessor]) -> None:
+        if image_processor is None:
+            self._image_processor_config = None
+        self._image_processor = image_processor
+
+    def release_models(self) -> None:
+        """Drop the loaded embedder and CLIP; they reload on next use."""
+        self._embedder = None
+        self._image_processor = None
 
     def __call__(self, docs: List[Document]) -> List[Document]:
         pre_pipeline = (

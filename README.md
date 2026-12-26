@@ -63,6 +63,9 @@ Or use `make dry-run`, which runs the same check and copies the report to `out/d
 It prints a summary and writes an HTML report with the messages that would be posted (labelled NEW or UPDATE), and a filter report: docs newly skipped, text diffs against cached annotations, and the number of docs each `rm_substrings`/`skip_substrings` rule matched.
 By default cached docs only get their text steps re-run; pass `--reannotate full` to recompute embeddings and categories too.
 
+To keep memory down next to a running `core`, the dry run loads the embedder and CLIP only when some doc needs full annotation (with the default `REANNOTATE=text` and an up-to-date daemon, never), and frees them before clustering, so model and clustering memory do not add up.
+`make dry-run` runs in the `tools` compose service, capped at `DRY_RUN_MEMORY` (default `3g`, e.g. `make dry-run DRY_RUN_MEMORY=4g`), so running out of memory kills only the dry run and not other workloads on the host. The summary prints the peak memory used, to help pick the cap.
+
 To see what candidate channels from `make discover-channels` would change, pass its JSON:
 ```
 make dry-run DISCOVERY=out/discover_channels.json
@@ -72,6 +75,21 @@ Picked channels are crawled with the crawler's spider and throttling settings in
 Messages that include candidate docs are labelled `+candidates: ...`, and the summary shows per candidate how many docs were fetched, survived filtering and made it into messages.
 Groups come from each candidate's `entry` in the JSON; edit them there first, otherwise the `TODO` placeholder falls back to `default_groups`.
 The core image needs a rebuild (`docker compose build core`) to include the crawler code.
+
+### Dry run on another machine
+
+When the core host has no memory to spare, snapshot the slice of Mongo a dry run reads and replay it elsewhere. On the core host (only light disk reads, at the lowest CPU and IO priority, no models):
+```
+make snapshot                     # writes out/snapshot/: documents and annotations of the last documents_offset, clusters of the last clusters_offset
+rsync -a out/snapshot/ other-host:nyan/out/snapshot/
+```
+On the other machine (a clone of the repo, Docker, `docker compose build core`, and a `.env` copied from `.env.example`; no tokens needed):
+```
+make restore-snapshot SNAPSHOT=out/snapshot
+make dry-run SNAPSHOT=out/snapshot          # also works with DISCOVERY=... for candidates
+```
+The snapshot is restored into a separate `snapshot` database (`configs/mongo_snapshot_config.json`), so the live `main` database is never touched, even if this runs on the core host by mistake, and candidate crawls land in that machine's Mongo.
+With `SNAPSHOT` set, the dry run replays as of the moment the snapshot was taken (`--current-ts`), so the time windows match what the daemon saw. Restore again, or take a new snapshot, to refresh.
 
 ## Channel discovery
 
